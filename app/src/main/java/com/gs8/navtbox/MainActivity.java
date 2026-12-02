@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
 
     // --- приёмник (арбитр) ---
     private volatile boolean mSinkRun = false;
+    private android.net.wifi.WifiManager.MulticastLock mMcLock;
     private Thread mSinkThread;
     private DatagramSocket mSinkSock;
     private boolean mProviderAdded = false;   // наш test-provider сейчас активен
@@ -91,7 +92,7 @@ public class MainActivity extends Activity {
         root.setPadding(20, 20, 20, 20);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v0.2)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v0.3)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -204,16 +205,15 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------- Источник (UDP send)
     private void toggleSource() {
         if (mSrcOn) { mSrcOn = false; toast("Источник выключен"); render(); return; }
-        if (mPeerIp.getText().toString().trim().isEmpty()) { toast("Укажите IP приёмника (или Авто-IP)"); return; }
         if (!mGnssOn) startGnss();
         mSrcOn = true;
-        toast("Источник: шлю на " + mPeerIp.getText().toString().trim() + ":" + BRIDGE_PORT);
+        String ip = mPeerIp.getText().toString().trim();
+        toast(ip.isEmpty() ? ("Источник: broadcast :" + BRIDGE_PORT) : ("Источник: broadcast + " + ip));
         render();
     }
 
     private void sendUdp(final Location loc) {
         final String ip = mPeerIp.getText().toString().trim();
-        if (ip.isEmpty()) return;
         final double lat = loc.getLatitude() + (mTestOffset ? 0.009 : 0.0); // +1км на север для теста
         final double lon = loc.getLongitude();
         final float acc = loc.hasAccuracy() ? loc.getAccuracy() : 5f;
@@ -228,7 +228,12 @@ public class MainActivity extends Activity {
                         lat, lon, acc, alt, brg, spd, t, su, sv);
                 byte[] data = msg.getBytes("UTF-8");
                 DatagramSocket s = new DatagramSocket();
-                s.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), BRIDGE_PORT));
+                s.setBroadcast(true);
+                InetAddress b = broadcastAddr();
+                if (b != null) s.send(new DatagramPacket(data, data.length, b, BRIDGE_PORT));
+                if (!ip.isEmpty()) {
+                    try { s.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), BRIDGE_PORT)); } catch (Exception ignore) {}
+                }
                 s.close();
                 mSrcSent++;
             } catch (Exception e) { Log.w(TAG, "udp send err: " + e); }
@@ -241,6 +246,10 @@ public class MainActivity extends Activity {
     private void startSink() {
         if (!hasPerm()) { requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERM); return; }
         mSinkRun = true;
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            mMcLock = wm.createMulticastLock("navtbox"); mMcLock.setReferenceCounted(false); mMcLock.acquire();
+        } catch (Exception ignore) {}
         mMockActive = false; mProviderAdded = false; mUpCnt = 0; mDownCnt = 0; mReason = "старт (PASS)";
         // следим за своими спутниками бокса (для решения о падении фида)
         if (!mGnssOn) startGnss();
@@ -273,6 +282,7 @@ public class MainActivity extends Activity {
     private void stopSink() {
         mSinkRun = false;
         mUi.removeCallbacks(mEval);
+        if (mMcLock != null) { try { mMcLock.release(); } catch (Exception ignore) {} mMcLock = null; }
         if (mSinkSock != null) { try { mSinkSock.close(); } catch (Exception ignore) {} }
         setMock(false);  // снять mock, вернуть родной GPS
         render();
@@ -347,6 +357,19 @@ public class MainActivity extends Activity {
                 mProviderAdded = false;
             }
         }
+    }
+
+    private InetAddress broadcastAddr() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            DhcpInfo d = wm.getDhcpInfo();
+            if (d != null && d.ipAddress != 0 && d.netmask != 0) {
+                int bc = (d.ipAddress & d.netmask) | ~d.netmask;
+                byte[] q = new byte[]{ (byte)(bc & 0xff), (byte)(bc >> 8 & 0xff), (byte)(bc >> 16 & 0xff), (byte)(bc >> 24 & 0xff) };
+                return InetAddress.getByAddress(q);
+            }
+        } catch (Exception ignore) {}
+        try { return InetAddress.getByName("255.255.255.255"); } catch (Exception e) { return null; }
     }
 
     private void autoFillGateway() {
