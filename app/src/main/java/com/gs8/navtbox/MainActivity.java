@@ -78,6 +78,8 @@ public class MainActivity extends Activity {
     private Location mCarLoc;                  // последняя машинная точка (для инъекции)
     private int mUpCnt = 0, mDownCnt = 0;
     private String mReason = "—";
+    private boolean mMockDenied = false;   // addTestProvider запрещён (не назначен mock-провайдер)
+    private String  mMockErr = "";          // последний текст ошибки setMock (для диагностики на экране)
     private final Runnable mEval = new Runnable() { public void run() {
         if (mSinkRun) { evaluate(); mUi.postDelayed(this, EVAL_MS); }
     } };
@@ -92,7 +94,7 @@ public class MainActivity extends Activity {
         root.setPadding(20, 20, 20, 20);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v0.3)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v0.4)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -327,7 +329,8 @@ public class MainActivity extends Activity {
 
         if (!mMockActive && healthy && mUpCnt >= UP_STREAK) {
             setMock(true);
-            mReason = "машина здорова -> MOCK";
+            mReason = mMockActive ? "машина здорова -> MOCK"
+                    : "машина здорова, но MOCK ЗАПРЕЩЁН: назначьте это приложение mock-провайдером (Настройки разработчика)";
         } else if (mMockActive && !healthy && mDownCnt >= DOWN_STREAK) {
             setMock(false);
             mReason = !fresh ? "фид машины пропал -> PASS (свой GPS)"
@@ -343,12 +346,13 @@ public class MainActivity extends Activity {
             try {
                 mLm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 0, 5);
                 mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true);
-                mProviderAdded = true; mMockActive = true;
+                mProviderAdded = true; mMockActive = true; mMockDenied = false; mMockErr = "";
                 if (mCarLoc != null) { try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, mCarLoc); } catch (Exception ignore) {} }
             } catch (SecurityException e) {
-                mMockActive = false; mProviderAdded = false;
+                mMockActive = false; mProviderAdded = false; mMockDenied = true;
+                mMockErr = "SEC: " + e.getMessage();
                 toast("Назначьте это приложение mock-приложением (Настройки разработчика)");
-            } catch (Exception e) { Log.w(TAG, "setMock on err: " + e); }
+            } catch (Exception e) { mMockErr = "ERR: " + e; Log.w(TAG, "setMock on err: " + e); }
         } else {
             mMockActive = false;
             if (mProviderAdded) {
@@ -404,7 +408,9 @@ public class MainActivity extends Activity {
         sb.append("-- ПРИЁМНИК (арбитр) --\n");
         if (mSinkRun) {
             long age = (mLastPktMs == 0) ? -1 : (SystemClock.elapsedRealtime() - mLastPktMs);
-            sb.append("режим: ").append(mMockActive ? ">>> MOCK (отдаём GPS машины)" : "PASS (свой GPS бокса)").append('\n');
+            sb.append("режим: ").append(mMockActive ? ">>> MOCK (отдаём GPS машины)" : "PASS (свой GPS бокса)")
+              .append(mMockDenied ? "  [MOCK ЗАПРЕЩЁН: назначьте mock-приложение]" : "").append('\n');
+            if (!mMockErr.isEmpty()) sb.append("mock-ошибка: ").append(mMockErr).append('\n');
             sb.append("причина: ").append(mReason).append('\n');
             sb.append("машинный фид: пакетов ").append(mSinkRecv)
               .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
