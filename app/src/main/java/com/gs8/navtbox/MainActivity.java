@@ -31,10 +31,11 @@ import java.net.InetAddress;
 import java.util.Locale;
 
 /**
- * GS8-Nav-TBox — GPS Bridge.
- * Режим ИСТОЧНИК (на GS8): читает реальный GPS и шлёт его по UDP.
- * Режим ПРИЁМНИК (на боксе TBox): принимает UDP и инъектит как mock в провайдер "gps",
- *   чтобы карты бокса (и SpeedPlay) использовали позицию машины, даже когда бокс спрятан.
+ * GS8-Nav-TBox GPS Bridge v0.2
+ * ИСТОЧНИК (GS8): шлёт реальный GPS по UDP (+ число спутников, + тест-сдвиг).
+ * ПРИЁМНИК (бокс): арбитр MOCK<->PASS. По умолчанию отдаёт свой GPS (PASS);
+ *   когда машинный фид здоров — перехватывает провайдер "gps" нашим mock (MOCK);
+ *   фид просел/пропал (глушилка и т.п.) — снимает mock, бокс едет на своём; восстановился — снова MOCK.
  */
 public class MainActivity extends Activity {
 
@@ -42,24 +43,43 @@ public class MainActivity extends Activity {
     private static final int REQ_PERM = 10;
     private static final int BRIDGE_PORT = 50505;
 
+    // пороги здоровья машинного фида (для арбитра на приёмнике)
+    private static final long  STALE_MS   = 3000;  // пакет старше -> фид считаем пропавшим
+    private static final float ACC_MAX    = 25f;   // точность хуже -> нездоров
+    private static final int   MIN_SATS   = 4;     // спутников в фиксе меньше -> нездоров
+    private static final long  EVAL_MS    = 1000;  // период оценки
+    private static final int   UP_STREAK  = 2;     // здоровых подряд -> включить MOCK
+    private static final int   DOWN_STREAK= 3;     // нездоровых подряд -> вернуть PASS
+
     private LocationManager mLm;
     private TextView mStatus;
     private EditText mPeerIp;
     private final Handler mUi = new Handler(Looper.getMainLooper());
 
-    // GNSS (источник)
+    // --- общий / источник ---
     private boolean mGnssOn = false;
     private Location mLastFix;
-    private String mSat = "спутники: —";
-
-    // мост
+    private int mSatUsed = -1, mSatView = -1; // свои спутники (и на источнике, и на приёмнике)
+    private float mCn0Max = 0;
     private boolean mSrcOn = false;
+    private boolean mTestOffset = false;      // тест: сдвиг +1 км
+    private int mSrcSent = 0;
+
+    // --- приёмник (арбитр) ---
     private volatile boolean mSinkRun = false;
     private Thread mSinkThread;
     private DatagramSocket mSinkSock;
-    private boolean mSinkProviderUp = false;
-    private int mSrcSent = 0, mSinkRecv = 0;
-    private String mLastRx = "—";
+    private boolean mProviderAdded = false;   // наш test-provider сейчас активен
+    private boolean mMockActive = false;      // MOCK(true) / PASS(false)
+    private int mSinkRecv = 0;
+    private long mLastPktMs = 0;
+    private float mCarAcc = -1; private int mCarSats = -1;
+    private Location mCarLoc;                  // последняя машинная точка (для инъекции)
+    private int mUpCnt = 0, mDownCnt = 0;
+    private String mReason = "—";
+    private final Runnable mEval = new Runnable() { public void run() {
+        if (mSinkRun) { evaluate(); mUi.postDelayed(this, EVAL_MS); }
+    } };
 
     @Override
     protected void onCreate(Bundle b) {
@@ -71,16 +91,10 @@ public class MainActivity extends Activity {
         root.setPadding(20, 20, 20, 20);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v0.1)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v0.2)");
         title.setTextSize(18);
         root.addView(title);
 
-        TextView hintSrc = new TextView(this);
-        hintSrc.setText("\nНа GS8 → ИСТОЧНИК.  На боксе → ПРИЁМНИК.");
-        hintSrc.setTextColor(Color.parseColor("#90A4AE"));
-        root.addView(hintSrc);
-
-        // IP приёмника (для источника)
         LinearLayout ipRow = new LinearLayout(this);
         ipRow.setOrientation(LinearLayout.HORIZONTAL);
         mPeerIp = new EditText(this);
@@ -93,12 +107,15 @@ public class MainActivity extends Activity {
         ipRow.addView(autoIp);
         root.addView(ipRow);
 
-        addBtn(root, "GNSS: старт/стоп (источник)", v -> toggleGnss());
-        addBtn(root, "ИСТОЧНИК → слать по UDP: старт/стоп", v -> toggleSource());
-        addBtn(root, "ПРИЁМНИК ← принимать UDP (mock): старт/стоп", v -> toggleSink());
+        addBtn(root, "GNSS: старт/стоп", v -> toggleGnss());
+        addBtn(root, "ИСТОЧНИК (GS8) → UDP: старт/стоп", v -> toggleSource());
+        addBtn(root, "ТЕСТ: сдвиг +1 км (вкл/выкл)", v -> {
+            mTestOffset = !mTestOffset; toast(mTestOffset ? "Сдвиг +1 км ВКЛ" : "Сдвиг выкл"); render();
+        });
+        addBtn(root, "ПРИЁМНИК (бокс) ← арбитр: старт/стоп", v -> toggleSink());
         addBtn(root, "Настройки локации", v ->
                 startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
-        addBtn(root, "Настройки разработчика (выбрать mock-приложение)", v -> {
+        addBtn(root, "Настройки разработчика (mock-приложение)", v -> {
             try { startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
             catch (Exception e) { toast("Откройте Настройки → Для разработчиков"); }
         });
@@ -131,14 +148,11 @@ public class MainActivity extends Activity {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    // ------------------------------------------------------------- GNSS (источник)
+    // ------------------------------------------------------------- GNSS (свои спутники)
     private void toggleGnss() { if (mGnssOn) stopGnss(); else startGnss(); }
 
     private void startGnss() {
-        if (!hasPerm()) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERM);
-            return;
-        }
+        if (!hasPerm()) { requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERM); return; }
         if (mGnssOn) return;
         try {
             mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, mLocListener);
@@ -164,7 +178,9 @@ public class MainActivity extends Activity {
 
     private final LocationListener mLocListener = new LocationListener() {
         @Override public void onLocationChanged(Location loc) {
-            mLastFix = loc;
+            // На приёмнике, пока активен наш mock, сюда приходит НАШ же mock — игнорируем для источника.
+            if (!mMockActive) mLastFix = loc;
+            else mLastFix = loc; // для отображения; источник на боксе обычно не включают
             if (mSrcOn) sendUdp(loc);
             render();
         }
@@ -175,13 +191,12 @@ public class MainActivity extends Activity {
 
     private final GnssStatus.Callback mGnss = new GnssStatus.Callback() {
         @Override public void onSatelliteStatusChanged(GnssStatus st) {
-            int n = st.getSatelliteCount(), seen = 0, used = 0; float mx = 0;
+            int n = st.getSatelliteCount(), used = 0; float mx = 0;
             for (int i = 0; i < n; i++) {
-                seen++;
                 if (st.usedInFix(i)) used++;
                 float c = st.getCn0DbHz(i); if (c > mx) mx = c;
             }
-            mSat = String.format(Locale.US, "спутники: видно %d, в фиксе %d, C/N0 макс %.0f", seen, used, mx);
+            mSatView = n; mSatUsed = used; mCn0Max = mx;
             render();
         }
     };
@@ -199,15 +214,18 @@ public class MainActivity extends Activity {
     private void sendUdp(final Location loc) {
         final String ip = mPeerIp.getText().toString().trim();
         if (ip.isEmpty()) return;
+        final double lat = loc.getLatitude() + (mTestOffset ? 0.009 : 0.0); // +1км на север для теста
+        final double lon = loc.getLongitude();
+        final float acc = loc.hasAccuracy() ? loc.getAccuracy() : 5f;
+        final double alt = loc.hasAltitude() ? loc.getAltitude() : 0.0;
+        final float brg = loc.hasBearing() ? loc.getBearing() : 0f;
+        final float spd = loc.hasSpeed() ? loc.getSpeed() : 0f;
+        final long t = loc.getTime();
+        final int su = mSatUsed, sv = mSatView;
         new Thread(() -> {
             try {
-                String msg = String.format(Locale.US, "GB1,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d",
-                        loc.getLatitude(), loc.getLongitude(),
-                        loc.hasAccuracy() ? loc.getAccuracy() : 5f,
-                        loc.hasAltitude() ? loc.getAltitude() : 0.0,
-                        loc.hasBearing() ? loc.getBearing() : 0f,
-                        loc.hasSpeed() ? loc.getSpeed() : 0f,
-                        loc.getTime());
+                String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d",
+                        lat, lon, acc, alt, brg, spd, t, su, sv);
                 byte[] data = msg.getBytes("UTF-8");
                 DatagramSocket s = new DatagramSocket();
                 s.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), BRIDGE_PORT));
@@ -217,20 +235,15 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    // ------------------------------------------------------------- Приёмник (UDP recv -> mock)
+    // ------------------------------------------------------------- Приёмник (арбитр)
     private void toggleSink() { if (mSinkRun) stopSink(); else startSink(); }
 
     private void startSink() {
-        try {
-            mLm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 0, 5);
-            mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true);
-            mSinkProviderUp = true;
-        } catch (SecurityException e) {
-            toast("Выберите это приложение: Настройки разработчика → Прил. фикт. местоположений");
-            return;
-        } catch (Exception e) { toast("sink provider err: " + e); return; }
-
+        if (!hasPerm()) { requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERM); return; }
         mSinkRun = true;
+        mMockActive = false; mProviderAdded = false; mUpCnt = 0; mDownCnt = 0; mReason = "старт (PASS)";
+        // следим за своими спутниками бокса (для решения о падении фида)
+        if (!mGnssOn) startGnss();
         mSinkThread = new Thread(() -> {
             try {
                 mSinkSock = new DatagramSocket(BRIDGE_PORT);
@@ -241,8 +254,7 @@ public class MainActivity extends Activity {
                         DatagramPacket pk = new DatagramPacket(buf, buf.length);
                         mSinkSock.receive(pk);
                         final String s = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
-                        final String from = pk.getAddress().getHostAddress();
-                        mUi.post(() -> onSinkPacket(s, from));
+                        mUi.post(() -> onSinkPacket(s));
                     } catch (java.net.SocketTimeoutException te) { /* loop */ }
                 }
             } catch (Exception e) {
@@ -253,40 +265,88 @@ public class MainActivity extends Activity {
             }
         }, "gps-sink");
         mSinkThread.start();
-        toast("Приёмник включён на :" + BRIDGE_PORT);
+        mUi.postDelayed(mEval, EVAL_MS);
+        toast("Приёмник (арбитр) включён на :" + BRIDGE_PORT);
         render();
     }
 
     private void stopSink() {
         mSinkRun = false;
+        mUi.removeCallbacks(mEval);
         if (mSinkSock != null) { try { mSinkSock.close(); } catch (Exception ignore) {} }
-        if (mSinkProviderUp) {
-            try { mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false); } catch (Exception ignore) {}
-            try { mLm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
-            mSinkProviderUp = false;
-        }
+        setMock(false);  // снять mock, вернуть родной GPS
         render();
     }
 
-    private void onSinkPacket(String s, String from) {
+    // приём машинного пакета
+    private void onSinkPacket(String s) {
         try {
-            if (!s.startsWith("GB1,")) return;
+            if (!s.startsWith("GB1,") && !s.startsWith("GB2,")) return;
             String[] f = s.split(",");
             Location loc = new Location(LocationManager.GPS_PROVIDER);
             loc.setLatitude(Double.parseDouble(f[1]));
             loc.setLongitude(Double.parseDouble(f[2]));
-            loc.setAccuracy(Float.parseFloat(f[3]));
+            mCarAcc = Float.parseFloat(f[3]);
+            loc.setAccuracy(mCarAcc);
             loc.setAltitude(Double.parseDouble(f[4]));
             loc.setBearing(Float.parseFloat(f[5]));
             loc.setSpeed(Float.parseFloat(f[6]));
+            mCarSats = (f.length > 8) ? Integer.parseInt(f[8]) : -1; // satsUsed из GB2
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
-            mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, loc);
-            mLastFix = loc;
+            mCarLoc = loc;
+            mLastPktMs = SystemClock.elapsedRealtime();
             mSinkRecv++;
-            mLastRx = from + "  " + String.format(Locale.US, "%.5f,%.5f", loc.getLatitude(), loc.getLongitude());
+            if (mMockActive && mProviderAdded) {
+                try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, loc); }
+                catch (Exception e) { Log.w(TAG, "inject err: " + e); }
+            }
             render();
         } catch (Exception e) { Log.w(TAG, "sink parse err: " + e + " [" + s + "]"); }
+    }
+
+    // периодическая оценка: здоров ли машинный фид -> MOCK/PASS с гистерезисом
+    private void evaluate() {
+        long age = (mLastPktMs == 0) ? Long.MAX_VALUE : (SystemClock.elapsedRealtime() - mLastPktMs);
+        boolean fresh   = age < STALE_MS;
+        boolean accOk   = mCarAcc > 0 && mCarAcc <= ACC_MAX;
+        boolean satsOk  = (mCarSats < 0) || (mCarSats >= MIN_SATS); // если нет данных о спутниках — не блокируем
+        boolean healthy = fresh && accOk && satsOk;
+
+        if (healthy) { mUpCnt++; mDownCnt = 0; } else { mDownCnt++; mUpCnt = 0; }
+
+        if (!mMockActive && healthy && mUpCnt >= UP_STREAK) {
+            setMock(true);
+            mReason = "машина здорова -> MOCK";
+        } else if (mMockActive && !healthy && mDownCnt >= DOWN_STREAK) {
+            setMock(false);
+            mReason = !fresh ? "фид машины пропал -> PASS (свой GPS)"
+                    : (!accOk ? "точность машины плохая -> PASS" : "мало спутников машины -> PASS");
+        }
+        render();
+    }
+
+    // включить/выключить наш mock-перехват провайдера "gps"
+    private void setMock(boolean on) {
+        if (on == mMockActive && on == mProviderAdded) return;
+        if (on) {
+            try {
+                mLm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 0, 5);
+                mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true);
+                mProviderAdded = true; mMockActive = true;
+                if (mCarLoc != null) { try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, mCarLoc); } catch (Exception ignore) {} }
+            } catch (SecurityException e) {
+                mMockActive = false; mProviderAdded = false;
+                toast("Назначьте это приложение mock-приложением (Настройки разработчика)");
+            } catch (Exception e) { Log.w(TAG, "setMock on err: " + e); }
+        } else {
+            mMockActive = false;
+            if (mProviderAdded) {
+                try { mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false); } catch (Exception ignore) {}
+                try { mLm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
+                mProviderAdded = false;
+            }
+        }
     }
 
     private void autoFillGateway() {
@@ -312,25 +372,30 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         boolean gpsOn = false;
         try { gpsOn = mLm.isProviderEnabled(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
-        sb.append("FINE_LOCATION: ").append(hasPerm() ? "есть ✓" : "НЕТ ✗").append('\n');
-        sb.append("GPS провайдер: ").append(gpsOn ? "включён" : "выключен").append('\n');
-        sb.append("GNSS слушаем: ").append(mGnssOn ? "да" : "нет").append('\n');
-        sb.append("ИСТОЧНИК: ").append(mSrcOn ? ("ВКЛ → " + mPeerIp.getText() + ":" + BRIDGE_PORT) : "выкл")
-          .append("  (послано ").append(mSrcSent).append(")\n");
-        sb.append("ПРИЁМНИК: ").append(mSinkRun ? ("ВКЛ :" + BRIDGE_PORT) : "выкл")
-          .append("  (принято ").append(mSinkRecv).append(")\n");
-        sb.append("последний пакет: ").append(mLastRx).append('\n');
+        sb.append("FINE_LOCATION: ").append(hasPerm() ? "есть" : "НЕТ").append("   GPS провайдер: ").append(gpsOn ? "вкл" : "выкл").append('\n');
+        sb.append("свои спутники: видно ").append(mSatView).append(", в фиксе ").append(mSatUsed)
+          .append(", C/N0 ").append(String.format(Locale.US, "%.0f", mCn0Max)).append('\n');
+        sb.append("-- ИСТОЧНИК --\n");
+        sb.append(mSrcOn ? ("ВКЛ -> " + mPeerIp.getText() + ":" + BRIDGE_PORT) : "выкл")
+          .append("  послано ").append(mSrcSent).append(mTestOffset ? "   [СДВИГ +1км]" : "").append('\n');
+        sb.append("-- ПРИЁМНИК (арбитр) --\n");
+        if (mSinkRun) {
+            long age = (mLastPktMs == 0) ? -1 : (SystemClock.elapsedRealtime() - mLastPktMs);
+            sb.append("режим: ").append(mMockActive ? ">>> MOCK (отдаём GPS машины)" : "PASS (свой GPS бокса)").append('\n');
+            sb.append("причина: ").append(mReason).append('\n');
+            sb.append("машинный фид: пакетов ").append(mSinkRecv)
+              .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
+              .append(", точн ").append(mCarAcc < 0 ? "—" : (String.format(Locale.US, "%.1f", mCarAcc) + " м"))
+              .append(", спутн ").append(mCarSats < 0 ? "?" : String.valueOf(mCarSats)).append('\n');
+            if (mCarLoc != null)
+                sb.append("машина: ").append(String.format(Locale.US, "%.5f, %.5f", mCarLoc.getLatitude(), mCarLoc.getLongitude())).append('\n');
+        } else sb.append("выкл\n");
         sb.append("провайдеры: ").append(providers()).append("\n\n");
         if (mLastFix != null) {
             Location f = mLastFix;
-            sb.append(String.format(Locale.US,
-                    "ФИКС (%s)\n  %.6f, %.6f\n  точн: %.1f м  скор: %.1f км/ч  выс: %.0f м\n\n",
-                    f.getProvider(), f.getLatitude(), f.getLongitude(),
-                    f.hasAccuracy() ? f.getAccuracy() : -1f,
-                    f.hasSpeed() ? f.getSpeed() * 3.6f : -1f,
-                    f.hasAltitude() ? f.getAltitude() : 0.0));
-        } else sb.append("ФИКС: пока нет\n\n");
-        sb.append(mSat);
+            sb.append(String.format(Locale.US, "последний фикс (%s): %.6f, %.6f  точн %.1f м",
+                    f.getProvider(), f.getLatitude(), f.getLongitude(), f.hasAccuracy() ? f.getAccuracy() : -1f));
+        }
         mStatus.setText(sb.toString());
     }
 
