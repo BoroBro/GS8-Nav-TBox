@@ -3,90 +3,488 @@ package com.gs8.navtbox;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.location.GnssStatus;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.DhcpInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.util.Locale;
+
 /**
- * Foreground-сервис «подогрева» GNSS.
- * Держит подписку на GPS, чтобы чип не засыпал и процесс не попадал под фоновый
- * троттлинг локации, пока открыт источник/приёмник. Вся логика моста остаётся в
- * MainActivity; сервис лишь удерживает процесс в приоритете и чип — «тёплым».
+ * Движок моста целиком: источник (ГУ), приёмник-арбитр (бокс), подмена локации.
+ * Живёт в foreground-сервисе, поэтому не умирает вместе с активностью.
  */
 public class BridgeService extends Service {
     private static final String TAG = "NavTBox.Svc";
     private static final String CH_ID = "navtbox_bridge";
     private static final int NOTIF_ID = 1;
 
-    private LocationManager mLm;
-    private boolean mKeepGnss = false;
+    public static final int PORT_DATA  = 50505;   // ГУ -> бокс (координаты)
+    public static final int PORT_HELLO = 50506;   // бокс -> ГУ (анонс, чтобы найти друг друга)
 
-    private final LocationListener mKeepAlive = new LocationListener() {
-        @Override public void onLocationChanged(Location loc) { /* только подогрев чипа */ }
+    public static final String PREFS    = "navtbox";
+    public static final String K_SRC    = "src_on";
+    public static final String K_SINK   = "sink_on";
+    public static final String K_PEER   = "peer_ip";
+    public static final String K_OFFSET = "test_offset";
+    public static final String K_SMOOTH = "smooth";
+
+    // пороги арбитра
+    private static final long  STALE_MS    = 3000;
+    private static final float ACC_MAX     = 25f;
+    private static final int   MIN_SATS    = 4;
+    private static final long  EVAL_MS     = 1000;
+    private static final int   UP_STREAK   = 2;
+    private static final int   DOWN_STREAK = 3;
+    private static final long  EXTRA_MS     = 200;   // шаг подстановки (5 Гц)
+    private static final long  EXTRA_MAX_MS = 1500;  // дальше не достраиваем
+
+    // состояние для UI
+    public static volatile boolean RUNNING = false;
+    public static volatile boolean SRC_ON = false, SINK_ON = false;
+    public static volatile boolean MOCK_ACTIVE = false, MOCK_DENIED = false;
+    public static volatile String  MOCK_ERR = "", REASON = "—", PEER = "";
+    public static volatile int     SRC_SENT = 0, SINK_RECV = 0;
+    public static volatile int     CAR_SATS = -1, OWN_VIEW = 0, OWN_USED = 0;
+    public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
+    public static volatile double  CAR_LAT = 0, CAR_LON = 0;
+    public static volatile long    LAST_PKT_MS = 0;
+    public static volatile boolean TEST_OFFSET = false;
+    public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
+    public static volatile int     INJECTED = 0;        // сколько подстановок сделано
+    public static volatile String  LAST_FIX = "";
+
+    private LocationManager mLm;
+    private SharedPreferences mPrefs;
+    private PowerManager.WakeLock mWake;
+    private WifiManager.MulticastLock mMcLock;
+
+    private boolean mGnssOn = false, mProviderAdded = false;
+    private volatile boolean mSinkRun = false, mHelloRun = false;
+    private Thread mSinkThread, mHelloRxThread, mHelloTxThread;
+    private DatagramSocket mSinkSock, mHelloSock;
+    private Location mCarLoc;
+    private long mCarLocRtMs = 0;
+    private int mUpCnt = 0, mDownCnt = 0;
+    private long mLastSendMs = 0;
+    private Handler mH;
+    private HandlerThread mHt;
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        mLm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        mPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        mHt = new HandlerThread("navtbox-engine"); mHt.start();
+        mH = new Handler(mHt.getLooper());
+        createChannel();
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        try { startForeground(NOTIF_ID, buildNotif()); } catch (Exception e) { Log.w(TAG, "fg: " + e); }
+        SRC_ON      = mPrefs.getBoolean(K_SRC, false);
+        SINK_ON     = mPrefs.getBoolean(K_SINK, false);
+        PEER        = mPrefs.getString(K_PEER, "");
+        TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
+        SMOOTH      = mPrefs.getBoolean(K_SMOOTH, true);
+        RUNNING = true;
+        apply();
+        return START_STICKY;
+    }
+
+    private void apply() {
+        if (!SRC_ON && !SINK_ON) { stopAll(); stopSelf(); RUNNING = false; return; }
+        acquireLocks();
+        startGnss();                         // нужен и источнику (отдаём), и приёмнику (запасной GPS «тёплый»)
+        if (SINK_ON) startSink(); else stopSink();
+        if (SRC_ON)  startHelloRx(); else stopHelloRx();
+        if (SINK_ON) startHelloTx(); else stopHelloTx();
+        notifyUpdate();
+    }
+
+    // ---------------------------------------------------------------- GNSS
+    private final LocationListener mLoc = new LocationListener() {
+        @Override public void onLocationChanged(Location loc) {
+            LAST_FIX = String.format(Locale.US, "%s %.6f, %.6f  точн %.1f м",
+                    loc.getProvider(), loc.getLatitude(), loc.getLongitude(),
+                    loc.hasAccuracy() ? loc.getAccuracy() : -1f);
+            if (SRC_ON) { mLastSendMs = SystemClock.elapsedRealtime(); sendUdp(loc); }
+        }
         @Override public void onStatusChanged(String p, int s, Bundle e) {}
         @Override public void onProviderEnabled(String p) {}
         @Override public void onProviderDisabled(String p) {}
     };
 
-    @Override public IBinder onBind(Intent i) { return null; }
+    private final GnssStatus.Callback mGnss = new GnssStatus.Callback() {
+        @Override public void onSatelliteStatusChanged(GnssStatus st) {
+            int view = st.getSatelliteCount(), used = 0; float mx = 0f;
+            for (int i = 0; i < view; i++) {
+                if (st.usedInFix(i)) used++;
+                if (st.getCn0DbHz(i) > mx) mx = st.getCn0DbHz(i);
+            }
+            OWN_VIEW = view; OWN_USED = used; OWN_CN0 = mx;
+        }
+    };
 
-    @Override
-    public void onCreate() {
-        super.onCreate();
-        mLm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-        createChannel();
-    }
-
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-        try { startForeground(NOTIF_ID, buildNotif()); }
-        catch (Exception e) { Log.w(TAG, "startForeground: " + e); }
-        startKeepAlive();
-        return START_STICKY;
-    }
-
-    private void startKeepAlive() {
-        if (mKeepGnss) return;
+    private void startGnss() {
+        if (mGnssOn) return;
         if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED) return;
+                != PackageManager.PERMISSION_GRANTED) { REASON = "нет разрешения на геолокацию"; return; }
         try {
-            mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, mKeepAlive);
-            mKeepGnss = true;
-        } catch (SecurityException e) { Log.w(TAG, "keepalive perm: " + e); }
+            mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, mLoc, mHt.getLooper());
+            mLm.registerGnssStatusCallback(mGnss, mH);
+            mGnssOn = true;
+        } catch (Exception e) { Log.w(TAG, "gnss: " + e); }
     }
 
-    @Override
-    public void onDestroy() {
-        if (mKeepGnss) { try { mLm.removeUpdates(mKeepAlive); } catch (Exception ignore) {} mKeepGnss = false; }
+    private void stopGnss() {
+        if (!mGnssOn) return;
+        try { mLm.removeUpdates(mLoc); } catch (Exception ignore) {}
+        try { mLm.unregisterGnssStatusCallback(mGnss); } catch (Exception ignore) {}
+        mGnssOn = false;
+    }
+
+    // ---------------------------------------------------------------- источник
+    private void sendUdp(Location loc) {
+        final double lat = loc.getLatitude() + (TEST_OFFSET ? 0.009 : 0.0);
+        final double lon = loc.getLongitude();
+        final float  acc = loc.hasAccuracy() ? loc.getAccuracy() : 5f;
+        final double alt = loc.hasAltitude() ? loc.getAltitude() : 0.0;
+        final float  brg = loc.hasBearing() ? loc.getBearing() : 0f;
+        final float  spd = loc.hasSpeed() ? loc.getSpeed() : 0f;
+        final long   t   = loc.getTime();
+        final int    su  = OWN_USED, sv = OWN_VIEW;
+        final String peer = PEER;
+        try {
+            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d",
+                    lat, lon, acc, alt, brg, spd, t, su, sv);
+            byte[] data = msg.getBytes("UTF-8");
+            DatagramSocket s = new DatagramSocket();
+            s.setBroadcast(true);
+            InetAddress b = broadcastAddr();
+            if (b != null) s.send(new DatagramPacket(data, data.length, b, PORT_DATA));
+            if (peer != null && !peer.isEmpty()) {
+                try { s.send(new DatagramPacket(data, data.length, InetAddress.getByName(peer), PORT_DATA)); }
+                catch (Exception ignore) {}
+            }
+            s.close();
+            SRC_SENT++;
+        } catch (Exception e) { Log.w(TAG, "send: " + e); }
+    }
+
+    // ГУ слушает анонсы бокса, чтобы узнать его адрес
+    private void startHelloRx() {
+        if (mHelloRun) return;
+        mHelloRun = true;
+        mHelloRxThread = new Thread(new Runnable() { public void run() {
+            try {
+                mHelloSock = new DatagramSocket(PORT_HELLO);
+                mHelloSock.setSoTimeout(2000);
+                byte[] buf = new byte[64];
+                while (mHelloRun) {
+                    try {
+                        DatagramPacket pk = new DatagramPacket(buf, buf.length);
+                        mHelloSock.receive(pk);
+                        String s = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
+                        if (s.startsWith("NAVTBOX-HELLO")) {
+                            String ip = pk.getAddress().getHostAddress();
+                            if (ip != null && !ip.equals(PEER)) {
+                                PEER = ip;
+                                mPrefs.edit().putString(K_PEER, ip).apply();
+                                notifyUpdate();
+                            }
+                        }
+                    } catch (java.net.SocketTimeoutException te) { /* ждём */ }
+                }
+            } catch (Exception e) { Log.w(TAG, "hello rx: " + e); }
+            finally { if (mHelloSock != null) { try { mHelloSock.close(); } catch (Exception ignore) {} } }
+        }}, "navtbox-hello-rx");
+        mHelloRxThread.start();
+    }
+
+    private void stopHelloRx() {
+        mHelloRun = false;
+        if (mHelloSock != null) { try { mHelloSock.close(); } catch (Exception ignore) {} }
+    }
+
+    // бокс анонсирует себя, чтобы ГУ его нашёл
+    private void startHelloTx() {
+        if (mHelloTxThread != null && mHelloTxThread.isAlive()) return;
+        mHelloTxThread = new Thread(new Runnable() { public void run() {
+            while (mSinkRun) {
+                try {
+                    byte[] d = "NAVTBOX-HELLO".getBytes("UTF-8");
+                    DatagramSocket s = new DatagramSocket();
+                    s.setBroadcast(true);
+                    InetAddress b = broadcastAddr();
+                    if (b != null) s.send(new DatagramPacket(d, d.length, b, PORT_HELLO));
+                    s.close();
+                } catch (Exception ignore) {}
+                try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+            }
+        }}, "navtbox-hello-tx");
+        mHelloTxThread.start();
+    }
+
+    private void stopHelloTx() { /* поток сам выйдет по mSinkRun */ }
+
+    // ---------------------------------------------------------------- приёмник-арбитр
+    private void startSink() {
+        if (mSinkRun) return;
+        mSinkRun = true;
+        mUpCnt = 0; mDownCnt = 0; MOCK_ACTIVE = false; mProviderAdded = false; REASON = "старт (PASS)";
+        mSinkThread = new Thread(new Runnable() { public void run() {
+            try {
+                mSinkSock = new DatagramSocket(PORT_DATA);
+                mSinkSock.setSoTimeout(2000);
+                byte[] buf = new byte[256];
+                while (mSinkRun) {
+                    try {
+                        DatagramPacket pk = new DatagramPacket(buf, buf.length);
+                        mSinkSock.receive(pk);
+                        final String s = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
+                        mH.post(new Runnable() { public void run() { onPacket(s); } });
+                    } catch (java.net.SocketTimeoutException te) { /* ждём */ }
+                }
+            } catch (Exception e) { Log.w(TAG, "sink: " + e); REASON = "ошибка сокета: " + e; }
+            finally { if (mSinkSock != null) { try { mSinkSock.close(); } catch (Exception ignore) {} } }
+        }}, "navtbox-sink");
+        mSinkThread.start();
+        mH.postDelayed(mEval, EVAL_MS);
+        mH.postDelayed(mExtrap, EXTRA_MS);
+    }
+
+    private void stopSink() {
+        if (!mSinkRun) return;
+        mSinkRun = false;
+        if (mSinkSock != null) { try { mSinkSock.close(); } catch (Exception ignore) {} }
+        setMock(false);
+    }
+
+    private void onPacket(String s) {
+        try {
+            if (!s.startsWith("GB1,") && !s.startsWith("GB2,")) return;
+            String[] f = s.split(",");
+            Location loc = new Location(LocationManager.GPS_PROVIDER);
+            loc.setLatitude(Double.parseDouble(f[1]));
+            loc.setLongitude(Double.parseDouble(f[2]));
+            CAR_ACC = Float.parseFloat(f[3]);
+            loc.setAccuracy(CAR_ACC);
+            loc.setAltitude(Double.parseDouble(f[4]));
+            loc.setBearing(Float.parseFloat(f[5]));
+            loc.setSpeed(Float.parseFloat(f[6]));
+            CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
+            loc.setTime(System.currentTimeMillis());
+            loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+            CAR_LAT = loc.getLatitude(); CAR_LON = loc.getLongitude();
+            mCarLoc = loc;
+            mCarLocRtMs = SystemClock.elapsedRealtime();
+            LAST_PKT_MS = mCarLocRtMs;
+            SINK_RECV++;
+            if (MOCK_ACTIVE && mProviderAdded) {
+                try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, loc); }
+                catch (Exception e) { Log.w(TAG, "inject: " + e); }
+            }
+        } catch (Exception e) { Log.w(TAG, "parse: " + e); }
+    }
+
+    private final Runnable mEval = new Runnable() { public void run() {
+        if (!mSinkRun) return;
+        evaluate();
+        mH.postDelayed(this, EVAL_MS);
+    }};
+
+    private void evaluate() {
+        long age = (LAST_PKT_MS == 0) ? Long.MAX_VALUE : (SystemClock.elapsedRealtime() - LAST_PKT_MS);
+        boolean fresh  = age < STALE_MS;
+        boolean accOk  = CAR_ACC > 0 && CAR_ACC <= ACC_MAX;
+        boolean satsOk = (CAR_SATS < 0) || (CAR_SATS >= MIN_SATS);
+        boolean healthy = fresh && accOk && satsOk;
+
+        if (healthy) { mUpCnt++; mDownCnt = 0; } else { mDownCnt++; mUpCnt = 0; }
+
+        if (!MOCK_ACTIVE && healthy && mUpCnt >= UP_STREAK) {
+            setMock(true);
+            REASON = MOCK_ACTIVE ? "машина здорова -> MOCK"
+                    : (MOCK_DENIED ? "MOCK ЗАПРЕЩЁН: назначьте приложение mock-провайдером"
+                                   : "MOCK не включился: " + MOCK_ERR);
+            notifyUpdate();
+        } else if (MOCK_ACTIVE && !healthy && mDownCnt >= DOWN_STREAK) {
+            setMock(false);
+            REASON = !fresh ? "фид машины пропал -> PASS (свой GPS), ждём ГУ"
+                    : (!accOk ? "точность машины плохая -> PASS" : "мало спутников машины -> PASS");
+            notifyUpdate();
+        }
+    }
+
+
+    /** Достраиваем положение между реальными фиксами: курс + скорость. */
+    private final Runnable mExtrap = new Runnable() { public void run() {
+        if (!mSinkRun) return;
+        try {
+            if (SMOOTH && MOCK_ACTIVE && mProviderAdded && mCarLoc != null) {
+                long dt = SystemClock.elapsedRealtime() - mCarLocRtMs;
+                if (dt > 0 && dt <= EXTRA_MAX_MS) {
+                    mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, predict(mCarLoc, dt / 1000.0));
+                    INJECTED++;
+                }
+            }
+        } catch (Exception ignore) {}
+        mH.postDelayed(this, EXTRA_MS);
+    }};
+
+    private Location predict(Location base, double dtSec) {
+        float spd = base.hasSpeed() ? base.getSpeed() : 0f;
+        float brg = base.hasBearing() ? base.getBearing() : 0f;
+        double dist = (spd > 0.5f) ? spd * dtSec : 0.0;   // на месте не дёргаем точку
+        double rad = Math.toRadians(brg);
+        double dLat = (dist * Math.cos(rad)) / 111320.0;
+        double cosLat = Math.cos(Math.toRadians(base.getLatitude()));
+        double dLon = (Math.abs(cosLat) < 1e-6) ? 0.0 : (dist * Math.sin(rad)) / (111320.0 * cosLat);
+        Location p = new Location(LocationManager.GPS_PROVIDER);
+        p.setLatitude(base.getLatitude() + dLat);
+        p.setLongitude(base.getLongitude() + dLon);
+        p.setAltitude(base.getAltitude());
+        p.setBearing(brg);
+        p.setSpeed(spd);
+        p.setAccuracy((base.hasAccuracy() ? base.getAccuracy() : 5f) + (float) (dist * 0.1));
+        p.setTime(System.currentTimeMillis());
+        p.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        return p;
+    }
+
+    private void setMock(boolean on) {
+        if (on == MOCK_ACTIVE && on == mProviderAdded) return;
+        if (on) {
+            try {
+                try { mLm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
+                // powerRequirement 1..3 (POWER_LOW), accuracy 1=FINE 2=COARSE
+                mLm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 1, 1);
+                mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true);
+                mProviderAdded = true; MOCK_ACTIVE = true; MOCK_DENIED = false; MOCK_ERR = "";
+                if (mCarLoc != null) {
+                    try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, mCarLoc); } catch (Exception ignore) {}
+                }
+            } catch (SecurityException e) {
+                MOCK_ACTIVE = false; mProviderAdded = false; MOCK_DENIED = true; MOCK_ERR = "SEC: " + e.getMessage();
+            } catch (Exception e) {
+                MOCK_ACTIVE = false; mProviderAdded = false; MOCK_ERR = "ERR: " + e;
+            }
+        } else {
+            MOCK_ACTIVE = false;
+            if (mProviderAdded) {
+                try { mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false); } catch (Exception ignore) {}
+                try { mLm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
+                mProviderAdded = false;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- служебное
+    private InetAddress broadcastAddr() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            DhcpInfo d = wm.getDhcpInfo();
+            if (d != null && d.ipAddress != 0 && d.netmask != 0) {
+                int bc = (d.ipAddress & d.netmask) | ~d.netmask;
+                byte[] q = new byte[]{ (byte)(bc & 0xff), (byte)(bc >> 8 & 0xff), (byte)(bc >> 16 & 0xff), (byte)(bc >> 24 & 0xff) };
+                return InetAddress.getByAddress(q);
+            }
+        } catch (Exception ignore) {}
+        try { return InetAddress.getByName("255.255.255.255"); } catch (Exception e) { return null; }
+    }
+
+    private void acquireLocks() {
+        try {
+            if (mWake == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                mWake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "navtbox:bridge");
+                mWake.setReferenceCounted(false);
+            }
+            if (!mWake.isHeld()) mWake.acquire();
+        } catch (Exception ignore) {}
+        try {
+            if (mMcLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                mMcLock = wm.createMulticastLock("navtbox");
+                mMcLock.setReferenceCounted(false);
+            }
+            if (!mMcLock.isHeld()) mMcLock.acquire();
+        } catch (Exception ignore) {}
+    }
+
+    private void releaseLocks() {
+        try { if (mWake != null && mWake.isHeld()) mWake.release(); } catch (Exception ignore) {}
+        try { if (mMcLock != null && mMcLock.isHeld()) mMcLock.release(); } catch (Exception ignore) {}
+    }
+
+    private void stopAll() {
+        stopSink(); stopHelloRx(); stopGnss(); releaseLocks();
+    }
+
+    @Override public void onDestroy() {
+        stopAll();
+        RUNNING = false;
+        if (mHt != null) mHt.quitSafely();
         super.onDestroy();
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        // активность убрали из «недавних» — сервис продолжает работать
+        super.onTaskRemoved(rootIntent);
     }
 
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            NotificationChannel ch = new NotificationChannel(CH_ID, "GPS мост",
-                    NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel ch = new NotificationChannel(CH_ID, "GPS мост", NotificationManager.IMPORTANCE_LOW);
             ch.setShowBadge(false);
             if (nm != null) nm.createNotificationChannel(ch);
         }
     }
 
     private Notification buildNotif() {
+        String txt;
+        if (SINK_ON) txt = MOCK_ACTIVE ? "Приёмник: MOCK (координаты ГУ)" : "Приёмник: PASS (свой GPS)";
+        else if (SRC_ON) txt = "Источник: отдаём GPS" + (PEER.isEmpty() ? " (broadcast)" : " -> " + PEER);
+        else txt = "Ожидание";
+        PendingIntent pi = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                ? new Notification.Builder(this, CH_ID)
-                : new Notification.Builder(this);
-        return b.setContentTitle("GS8-Nav-TBox активен")
-                .setContentText("GPS-мост держит соединение и спутники")
+                ? new Notification.Builder(this, CH_ID) : new Notification.Builder(this);
+        return b.setContentTitle("GS8-Nav-TBox")
+                .setContentText(txt)
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentIntent(pi)
                 .setOngoing(true)
                 .build();
+    }
+
+    private void notifyUpdate() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(NOTIF_ID, buildNotif());
+        } catch (Exception ignore) {}
     }
 }
