@@ -12,6 +12,7 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.net.DhcpInfo;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -94,7 +95,7 @@ public class MainActivity extends Activity {
         root.setPadding(20, 20, 20, 20);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v0.4)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v0.5)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -206,9 +207,10 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------- Источник (UDP send)
     private void toggleSource() {
-        if (mSrcOn) { mSrcOn = false; toast("Источник выключен"); render(); return; }
+        if (mSrcOn) { mSrcOn = false; stopEngineSvcIfIdle(); toast("Источник выключен"); render(); return; }
         if (!mGnssOn) startGnss();
         mSrcOn = true;
+        startEngineSvc();
         String ip = mPeerIp.getText().toString().trim();
         toast(ip.isEmpty() ? ("Источник: broadcast :" + BRIDGE_PORT) : ("Источник: broadcast + " + ip));
         render();
@@ -276,6 +278,7 @@ public class MainActivity extends Activity {
             }
         }, "gps-sink");
         mSinkThread.start();
+        startEngineSvc();
         mUi.postDelayed(mEval, EVAL_MS);
         toast("Приёмник (арбитр) включён на :" + BRIDGE_PORT);
         render();
@@ -287,6 +290,7 @@ public class MainActivity extends Activity {
         if (mMcLock != null) { try { mMcLock.release(); } catch (Exception ignore) {} mMcLock = null; }
         if (mSinkSock != null) { try { mSinkSock.close(); } catch (Exception ignore) {} }
         setMock(false);  // снять mock, вернуть родной GPS
+        stopEngineSvcIfIdle();
         render();
     }
 
@@ -388,6 +392,17 @@ public class MainActivity extends Activity {
                 toast("Шлюз (вероятно бокс): " + ip);
             } else toast("Не удалось определить шлюз");
         } catch (Exception e) { toast("Авто-IP ошибка: " + e); }
+    }
+
+    // --- foreground-сервис подогрева GNSS ---
+    private void startEngineSvc() {
+        Intent i = new Intent(this, BridgeService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
+        else startService(i);
+    }
+    private void stopEngineSvcIfIdle() {
+        if (mSrcOn || mSinkRun) return;           // ещё что-то активно — держим сервис
+        try { stopService(new Intent(this, BridgeService.class)); } catch (Exception ignore) {}
     }
 
     private void toast(String s) {
