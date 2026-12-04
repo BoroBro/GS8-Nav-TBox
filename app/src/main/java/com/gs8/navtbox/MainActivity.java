@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
         root.setPadding(20, 20, 20, 20);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v0.5)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v0.6)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -334,7 +334,8 @@ public class MainActivity extends Activity {
         if (!mMockActive && healthy && mUpCnt >= UP_STREAK) {
             setMock(true);
             mReason = mMockActive ? "машина здорова -> MOCK"
-                    : "машина здорова, но MOCK ЗАПРЕЩЁН: назначьте это приложение mock-провайдером (Настройки разработчика)";
+                    : (mMockDenied ? "машина здорова, но MOCK ЗАПРЕЩЁН: назначьте это приложение mock-провайдером (Настройки разработчика)"
+                                   : "машина здорова, но MOCK не включился: " + mMockErr);
         } else if (mMockActive && !healthy && mDownCnt >= DOWN_STREAK) {
             setMock(false);
             mReason = !fresh ? "фид машины пропал -> PASS (свой GPS)"
@@ -348,7 +349,9 @@ public class MainActivity extends Activity {
         if (on == mMockActive && on == mProviderAdded) return;
         if (on) {
             try {
-                mLm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 0, 5);
+                try { mLm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
+                // powerRequirement 1..3 (POWER_LOW), accuracy 1=FINE 2=COARSE — Android 12+ проверяет строго
+                mLm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 1, 1);
                 mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true);
                 mProviderAdded = true; mMockActive = true; mMockDenied = false; mMockErr = "";
                 if (mCarLoc != null) { try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, mCarLoc); } catch (Exception ignore) {} }
