@@ -173,12 +173,26 @@ public class OverlayWidget {
             mMode.setTextColor(Color.argb(255, 255, 185, 0));
         }
 
-        double lat = BridgeService.EFF_LAT, lon = BridgeService.EFF_LON;
+        // В режиме МАШИНА достоверный источник — сам пакет от ГУ.
+        // Эхо собственного слушателя GPS_PROVIDER (EFF_*) приходит не на всех прошивках:
+        // если слушатель не поднялся, поля остались бы пустыми при верном режиме.
+        double lat, lon;
+        float acc, spd;
+        if (car) {
+            lat = BridgeService.CAR_LAT;  lon = BridgeService.CAR_LON;
+            acc = BridgeService.CAR_ACC;  spd = BridgeService.CAR_SPD;
+            // если пакета ещё не было — пробуем эхо
+            if (lat == 0 && lon == 0) {
+                lat = BridgeService.EFF_LAT; lon = BridgeService.EFF_LON;
+                acc = BridgeService.EFF_ACC; spd = BridgeService.EFF_SPD;
+            }
+        } else {
+            lat = BridgeService.EFF_LAT;  lon = BridgeService.EFF_LON;
+            acc = BridgeService.EFF_ACC;  spd = BridgeService.EFF_SPD;
+        }
+
         if (lat == 0 && lon == 0) mCoord.setText("координат нет");
         else mCoord.setText(String.format(Locale.US, "%.5f, %.5f", lat, lon));
-
-        float acc = BridgeService.EFF_ACC;
-        float spd = BridgeService.EFF_SPD;
         mAcc.setText(String.format(Locale.US, "%s   %s",
                 acc > 0 ? ("±" + String.format(Locale.US, "%.1f", acc) + " м") : "± —",
                 spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч"));

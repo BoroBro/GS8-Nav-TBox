@@ -74,6 +74,7 @@ public class BridgeService extends Service {
     public static volatile int     SRC_SENT = 0, SINK_RECV = 0;
     public static volatile int     CAR_SATS = -1, OWN_VIEW = 0, OWN_USED = 0;
     public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
+    public static volatile float   CAR_SPD = -1f;   // скорость из пакета ГУ, м/с
     public static volatile double  CAR_LAT = 0, CAR_LON = 0;
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
@@ -350,6 +351,7 @@ public class BridgeService extends Service {
     private void stopSink() {
         if (!mSinkRun) return;
         mSinkRun = false;
+        CAR_SPD = -1f;
         if (mSinkSock != null) { try { mSinkSock.close(); } catch (Exception ignore) {} }
         setMock(false);
     }
@@ -365,7 +367,8 @@ public class BridgeService extends Service {
             loc.setAccuracy(CAR_ACC);
             loc.setAltitude(Double.parseDouble(f[4]));
             loc.setBearing(Float.parseFloat(f[5]));
-            loc.setSpeed(Float.parseFloat(f[6]));
+            CAR_SPD = Float.parseFloat(f[6]);
+            loc.setSpeed(CAR_SPD);
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());

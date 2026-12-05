@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         sv.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v1.3)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v1.4)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -182,6 +182,12 @@ public class MainActivity extends Activity {
         boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
         sb.append("сервис: ").append(BridgeService.RUNNING ? "РАБОТАЕТ" : "остановлен")
           .append("   автозапуск: ").append((src || sink) ? "вкл" : "выкл").append('\n');
+        if (Build.VERSION.SDK_INT >= 29) {
+            boolean bg = checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION")
+                    == PackageManager.PERMISSION_GRANTED;
+            sb.append("геолокация в фоне: ").append(bg ? "разрешена ✓"
+                    : "НЕТ — в фоне свой GPS не виден (дайте «Разрешать всегда»)").append('\n');
+        }
         sb.append("плашка: ").append(mPrefs.getBoolean(BridgeService.K_OVERLAY, false) ? "ВКЛ" : "выкл")
           .append(OverlayWidget.canShow(this) ? "" : "  (нет разрешения!)").append('\n');
         sb.append("свои спутники: видно ").append(BridgeService.OWN_VIEW)
