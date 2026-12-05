@@ -48,9 +48,13 @@ public class MainActivity extends Activity {
         sv.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v1.5)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v1.6)");
         title.setTextSize(18);
         root.addView(title);
+
+        addBtn(root, "\u2190 Назад (свернуть, к прошлому приложению)", new View.OnClickListener() { public void onClick(View v) {
+            moveTaskToBack(true);
+        }});
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -132,6 +136,14 @@ public class MainActivity extends Activity {
             toast("Профиль навигатора: " + nxt);
             render();
         }});
+        addBtn(root, "Арбитр: ГУ (как было) / BEST (больше спутников)", new View.OnClickListener() { public void onClick(View v) {
+            String cur = mPrefs.getString(BridgeService.K_ARB_MODE, "HU");
+            String nxt = cur.equals("HU") ? "BEST" : "HU";
+            mPrefs.edit().putString(BridgeService.K_ARB_MODE, nxt).apply();
+            BridgeService.ARB_MODE = nxt;
+            apply();
+            toast("Арбитр: " + (nxt.equals("HU") ? "ГУ-приоритет" : "BEST (по спутникам)"));
+        }});
 
         mStatus = new TextView(this);
         mStatus.setTypeface(Typeface.MONOSPACE);
@@ -204,6 +216,12 @@ public class MainActivity extends Activity {
         sb.append("свои спутники: видно ").append(BridgeService.OWN_VIEW)
           .append(", в фиксе ").append(BridgeService.OWN_USED)
           .append(", C/N0 ").append(String.format(Locale.US, "%.0f", BridgeService.OWN_CN0)).append('\n');
+        sb.append("арбитр: ").append(mPrefs.getString(BridgeService.K_ARB_MODE, "HU"))
+          .append("   GNSS-перезапусков: ").append(BridgeService.GNSS_KICKS)
+          .append("   потерь пакетов: ").append(BridgeService.PKT_LOSS).append('\n');
+        sb.append("спутники: ГУ(фикс) ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS))
+          .append(" / бокс(фикс) ").append(BridgeService.OWN_USED)
+          .append(" (видно ").append(BridgeService.OWN_VIEW).append(")\n");
         sb.append("-- ИСТОЧНИК --\n");
         sb.append(src ? "ВКЛ" : "выкл")
           .append("  послано ").append(BridgeService.SRC_SENT)

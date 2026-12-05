@@ -199,7 +199,7 @@ public class OverlayWidget {
 
         // в режиме МАШИНА значимы спутники ГУ, свои показываем справочно
         String carSats = BridgeService.CAR_SATS < 0 ? "—" : String.valueOf(BridgeService.CAR_SATS);
-        mSats.setText(String.format(Locale.US, "спутн: ГУ %s | свои %d/%d",
+        mSats.setText(String.format(Locale.US, "спутн: ГУ %s | бокс %d/%d",
                 carSats, BridgeService.OWN_USED, BridgeService.OWN_VIEW));
     }
 
@@ -233,11 +233,22 @@ public class OverlayWidget {
                               .putInt(BridgeService.K_OVL_Y, mLp.y)
                               .apply();
                         Log.i(TAG, "позиция сохранена " + mLp.x + "," + mLp.y);
+                    } else {
+                        openApp();   // короткий тап -> открыть приложение
                     }
                     return true;
             }
             return false;
         }
+    }
+
+    private void openApp() {
+        try {
+            android.content.Intent i = new android.content.Intent(mCtx, MainActivity.class);
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            mCtx.startActivity(i);
+        } catch (Exception e) { Log.w(TAG, "openApp: " + e); }
     }
 
     /** Не даём уехать за край экрана. */

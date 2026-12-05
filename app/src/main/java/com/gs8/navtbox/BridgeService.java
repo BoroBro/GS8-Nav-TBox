@@ -18,6 +18,8 @@ import android.location.LocationManager;
 import android.net.DhcpInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import java.util.ArrayList;
+import java.util.List;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -54,6 +56,7 @@ public class BridgeService extends Service {
     public static final String K_OVL_X   = "overlay_x";
     public static final String K_OVL_Y   = "overlay_y";
     public static final String K_NAV_PROFILE = "nav_profile";  // AUTO/YANDEX/GENERIC
+    public static final String K_ARB_MODE = "arb_mode";        // HU/BEST
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -66,6 +69,11 @@ public class BridgeService extends Service {
     private static final long  EXTRA_MAX_MS = 1200;  // дальше не достраиваем
     private static final double EXTRA_GAIN  = 0.75;  // демпфирование прогноза
     private static final float  TURN_MAX    = 30f;   // град/с, ограничение угловой скорости
+    private static final long  FIX_STALE_MS = 8000;  // нет своего фикса дольше -> пнуть GNSS
+    private static final long  WATCH_MS     = 4000;  // период watchdog
+    private static final long  KICK_GAP_MS  = 12000; // не пинать GNSS чаще
+    private static final float STOP_DIST_M  = 2.0f;  // смещение между фиксами меньше -> стоим
+    private static final int   SAT_MARGIN   = 3;     // BEST: на сколько у бокса должно быть больше
 
     // состояние для UI
     public static volatile boolean RUNNING = false;
@@ -83,6 +91,9 @@ public class BridgeService extends Service {
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
     public static volatile int     INJECTED = 0;        // сколько подстановок сделано
     public static volatile String  LAST_FIX = "";
+    public static volatile int     GNSS_KICKS = 0;     // сколько раз watchdog перезапускал GNSS
+    public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
+    public static volatile String  ARB_MODE = "HU";    // режим арбитра
 
     // действующий фикс на GPS_PROVIDER — то, что реально видят приложения бокса
     // (в режиме МАШИНА это подставленные данные ГУ, в режиме БОКС — свой приёмник)
@@ -116,6 +127,13 @@ public class BridgeService extends Service {
     private float mTurnRate = 0f;   // град/с, оценка по двум последним фиксам
     private int mUpCnt = 0, mDownCnt = 0;
     private long mLastSendMs = 0;
+    private volatile long mLastOwnFixRtMs = 0;  // когда свой приёмник последний раз дал фикс
+    private long mLastKickRtMs = 0;
+    private float mOwnAcc = -1f;                 // точность своего фикса
+    private int mSeqOut = 0;                     // счётчик исходящих пакетов
+    private int mSeqIn = -1;                     // последний принятый seq
+    private boolean mWatchOn = false;
+    private final List<String> mAddedProv = new ArrayList<>();
     private Handler mH;
     private HandlerThread mHt;
 
@@ -167,6 +185,7 @@ public class BridgeService extends Service {
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
+        ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
         RUNNING = true;
         apply();
         return START_STICKY;
@@ -193,6 +212,8 @@ public class BridgeService extends Service {
             EFF_LON = loc.getLongitude();
             EFF_ACC = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
             EFF_SPD = loc.hasSpeed() ? loc.getSpeed() : -1f;
+            mLastOwnFixRtMs = SystemClock.elapsedRealtime();
+            mOwnAcc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
             if (SRC_ON) { mLastSendMs = SystemClock.elapsedRealtime(); sendUdp(loc); }
         }
         @Override public void onStatusChanged(String p, int s, Bundle e) {}
@@ -219,8 +240,33 @@ public class BridgeService extends Service {
             mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, mLoc, mHt.getLooper());
             mLm.registerGnssStatusCallback(mGnss, mH);
             mGnssOn = true;
+            if (!mWatchOn) { mWatchOn = true; mH.postDelayed(mGnssWatch, WATCH_MS); }
         } catch (Exception e) { Log.w(TAG, "gnss: " + e); }
     }
+
+    // Watchdog: если свой приёмник давно не даёт фикс (тоннель/заснул), перезапускаем
+    // подписку на GNSS, чтобы HAL «проснулся» и поток возобновился (пункты 1 и 6).
+    private final Runnable mGnssWatch = new Runnable() { public void run() {
+        try {
+            if (mGnssOn) {
+                long now = SystemClock.elapsedRealtime();
+                long age = (mLastOwnFixRtMs == 0) ? Long.MAX_VALUE : (now - mLastOwnFixRtMs);
+                if (age > FIX_STALE_MS && (now - mLastKickRtMs) > KICK_GAP_MS
+                        && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                           == PackageManager.PERMISSION_GRANTED) {
+                    try { mLm.removeUpdates(mLoc); } catch (Exception ignore) {}
+                    try { mLm.unregisterGnssStatusCallback(mGnss); } catch (Exception ignore) {}
+                    try {
+                        mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, mLoc, mHt.getLooper());
+                        mLm.registerGnssStatusCallback(mGnss, mH);
+                        GNSS_KICKS++; mLastKickRtMs = now;
+                        Log.i(TAG, "watchdog: перезапуск GNSS (нет фикса " + age + " мс)");
+                    } catch (Exception e) { Log.w(TAG, "watchdog rereg: " + e); }
+                }
+            }
+        } catch (Exception ignore) {}
+        if (mWatchOn) mH.postDelayed(this, WATCH_MS);
+    }};
 
     private void stopGnss() {
         if (!mGnssOn) return;
@@ -241,8 +287,9 @@ public class BridgeService extends Service {
         final int    su  = OWN_USED, sv = OWN_VIEW;
         final String peer = PEER;
         try {
-            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d",
-                    lat, lon, acc, alt, brg, spd, t, su, sv);
+            int seq = mSeqOut++;
+            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d",
+                    lat, lon, acc, alt, brg, spd, t, su, sv, seq);
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
@@ -368,16 +415,39 @@ public class BridgeService extends Service {
             loc.setAccuracy(CAR_ACC);
             loc.setAltitude(Double.parseDouble(f[4]));
             loc.setBearing(Float.parseFloat(f[5]));
-            CAR_SPD = Float.parseFloat(f[6]);
-            loc.setSpeed(CAR_SPD);
+            float rawSpd = Float.parseFloat(f[6]);
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
             CAR_LAT = loc.getLatitude(); CAR_LON = loc.getLongitude();
             long nowRt = SystemClock.elapsedRealtime();
+
+            // --- оценка потерь по номеру пакета (поле 10) ---
+            if (f.length > 10) {
+                try {
+                    int seq = Integer.parseInt(f[10]);
+                    if (mSeqIn >= 0 && seq > mSeqIn + 1) PKT_LOSS += (seq - mSeqIn - 1);
+                    mSeqIn = seq;
+                } catch (Exception ignore) {}
+            }
+
+            // --- скорость: стоп-детектор + «расклинивание» по смещению ---
+            float effSpd = rawSpd;
+            float dtPrev = (mCarLoc != null && mCarLocRtMs > 0) ? (nowRt - mCarLocRtMs) / 1000f : -1f;
+            double disp = (mCarLoc != null)
+                    ? distMeters(mCarLoc.getLatitude(), mCarLoc.getLongitude(), loc.getLatitude(), loc.getLongitude())
+                    : -1.0;
+            if (dtPrev > 0.3f && dtPrev < 4f && disp >= 0) {
+                float vPos = (float) (disp / dtPrev);
+                if (disp < STOP_DIST_M && vPos < 0.8f) effSpd = 0f;        // реально стоим -> ноль сразу
+                else if (rawSpd < 0.5f && vPos > 1.5f) effSpd = vPos;      // GPS завис на 0, а едем
+            }
+            CAR_SPD = effSpd;
+            loc.setSpeed(effSpd);
+
+            // --- оценка угловой скорости (для экстраполяции) ---
             if (mCarLoc != null && mCarLocRtMs > 0) {
-                float dtPrev = (nowRt - mCarLocRtMs) / 1000f;
-                boolean moving = loc.getSpeed() > 1f && mCarLoc.getSpeed() > 1f;
+                boolean moving = effSpd > 1f && mCarLoc.getSpeed() > 1f;
                 if (dtPrev > 0.2f && dtPrev < 3f && moving) {
                     float db = loc.getBearing() - mCarLoc.getBearing();
                     while (db > 180f) db -= 360f;
@@ -392,10 +462,7 @@ public class BridgeService extends Service {
             mCarLocRtMs = SystemClock.elapsedRealtime();
             LAST_PKT_MS = mCarLocRtMs;
             SINK_RECV++;
-            if (MOCK_ACTIVE && mProviderAdded) {
-                try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, loc); }
-                catch (Exception e) { Log.w(TAG, "inject: " + e); }
-            }
+            if (MOCK_ACTIVE && mProviderAdded) injectAll(loc);
         } catch (Exception e) { Log.w(TAG, "parse: " + e); }
     }
 
@@ -406,26 +473,52 @@ public class BridgeService extends Service {
     }};
 
     private void evaluate() {
-        long age = (LAST_PKT_MS == 0) ? Long.MAX_VALUE : (SystemClock.elapsedRealtime() - LAST_PKT_MS);
+        long now = SystemClock.elapsedRealtime();
+        long age = (LAST_PKT_MS == 0) ? Long.MAX_VALUE : (now - LAST_PKT_MS);
         boolean fresh  = age < STALE_MS;
         boolean accOk  = CAR_ACC > 0 && CAR_ACC <= ACC_MAX;
         boolean satsOk = (CAR_SATS < 0) || (CAR_SATS >= MIN_SATS);
-        boolean healthy = fresh && accOk && satsOk;
+        boolean healthy = fresh && accOk && satsOk;   // фид ГУ пригоден в принципе
 
-        if (healthy) { mUpCnt++; mDownCnt = 0; } else { mDownCnt++; mUpCnt = 0; }
+        // кого предпочесть. HU: как раньше. BEST: если у бокса ощутимо больше спутников
+        // в фиксе и свой фикс свежий — остаёмся на боксе (PASS), иначе берём ГУ.
+        boolean preferHU;
+        if ("BEST".equals(ARB_MODE)) {
+            long ownAge = (mLastOwnFixRtMs == 0) ? Long.MAX_VALUE : (now - mLastOwnFixRtMs);
+            boolean ownFresh = ownAge < STALE_MS;
+            int huSats  = CAR_SATS < 0 ? 0 : CAR_SATS;
+            int boxSats = OWN_USED;
+            boolean boxBetter = ownFresh && (boxSats > huSats + SAT_MARGIN);
+            preferHU = healthy && !boxBetter;
+        } else {
+            preferHU = healthy;
+        }
 
-        if (!MOCK_ACTIVE && healthy && mUpCnt >= UP_STREAK) {
+        if (preferHU) { mUpCnt++; mDownCnt = 0; } else { mDownCnt++; mUpCnt = 0; }
+
+        if (!MOCK_ACTIVE && preferHU && mUpCnt >= UP_STREAK) {
             setMock(true);
-            REASON = MOCK_ACTIVE ? "машина здорова -> MOCK"
+            REASON = MOCK_ACTIVE ? "ГУ лучше -> MOCK"
                     : (MOCK_DENIED ? "MOCK ЗАПРЕЩЁН: назначьте приложение mock-провайдером"
                                    : "MOCK не включился: " + MOCK_ERR);
             notifyUpdate();
-        } else if (MOCK_ACTIVE && !healthy && mDownCnt >= DOWN_STREAK) {
+        } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= DOWN_STREAK) {
             setMock(false);
-            REASON = !fresh ? "фид машины пропал -> PASS (свой GPS), ждём ГУ"
-                    : (!accOk ? "точность машины плохая -> PASS" : "мало спутников машины -> PASS");
+            REASON = !fresh ? "фид ГУ пропал -> PASS (свой GPS), ждём ГУ"
+                    : (!accOk ? "точность ГУ плохая -> PASS"
+                    : (!satsOk ? "мало спутников ГУ -> PASS" : "у бокса спутников больше -> PASS"));
             notifyUpdate();
         }
+    }
+
+    /** Расстояние между точками (эквидистантная аппроксимация), метры. */
+    private static double distMeters(double la1, double lo1, double la2, double lo2) {
+        double dLat = Math.toRadians(la2 - la1);
+        double dLon = Math.toRadians(lo2 - lo1);
+        double mLatk = 111320.0;
+        double x = dLat * mLatk;
+        double y = dLon * mLatk * Math.cos(Math.toRadians((la1 + la2) / 2.0));
+        return Math.sqrt(x * x + y * y);
     }
 
 
@@ -436,7 +529,7 @@ public class BridgeService extends Service {
             if (SMOOTH && MOCK_ACTIVE && mProviderAdded && mCarLoc != null) {
                 long dt = SystemClock.elapsedRealtime() - mCarLocRtMs;
                 if (dt > 0 && dt <= EXTRA_MAX_MS) {
-                    mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, predict(mCarLoc, dt / 1000.0));
+                    injectAll(predict(mCarLoc, dt / 1000.0));
                     INJECTED++;
                 }
             }
@@ -492,28 +585,63 @@ public class BridgeService extends Service {
     private void setMock(boolean on) {
         if (on == MOCK_ACTIVE && on == mProviderAdded) return;
         if (on) {
-            try {
-                try { mLm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
-                // powerRequirement 1..3 (POWER_LOW), accuracy 1=FINE 2=COARSE
-                mLm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 1, 1);
-                mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true);
-                mProviderAdded = true; MOCK_ACTIVE = true; MOCK_DENIED = false; MOCK_ERR = "";
-                if (mCarLoc != null) {
-                    try { mLm.setTestProviderLocation(LocationManager.GPS_PROVIDER, mCarLoc); } catch (Exception ignore) {}
+            // Подменяем сразу несколько провайдеров: GPS, NETWORK и (Android 12+) fused.
+            // Разные приложения читают разные провайдеры: «Карты» берут GPS, а «Стрелка»
+            // и часть приложений — network/fused. Подмена только GPS их не покрывала (п.2).
+            List<String> want = new ArrayList<>();
+            want.add(LocationManager.GPS_PROVIDER);
+            want.add(LocationManager.NETWORK_PROVIDER);
+            if (Build.VERSION.SDK_INT >= 31) want.add("fused");
+            mAddedProv.clear();
+            MOCK_DENIED = false; MOCK_ERR = "";
+            for (String prov : want) {
+                try {
+                    try { mLm.removeTestProvider(prov); } catch (Exception ignore) {}
+                    // powerRequirement 1..3 (POWER_LOW), accuracy 1=FINE 2=COARSE
+                    mLm.addTestProvider(prov, false, false, false, false, true, true, true, 1, 1);
+                    mLm.setTestProviderEnabled(prov, true);
+                    mAddedProv.add(prov);
+                } catch (SecurityException e) {
+                    if (LocationManager.GPS_PROVIDER.equals(prov)) {
+                        MOCK_DENIED = true; MOCK_ERR = "SEC: " + e.getMessage();
+                    }
+                } catch (Exception e) {
+                    // этот провайдер недоступен для подмены — пропускаем
                 }
-            } catch (SecurityException e) {
-                MOCK_ACTIVE = false; mProviderAdded = false; MOCK_DENIED = true; MOCK_ERR = "SEC: " + e.getMessage();
-            } catch (Exception e) {
-                MOCK_ACTIVE = false; mProviderAdded = false; MOCK_ERR = "ERR: " + e;
             }
+            mProviderAdded = !mAddedProv.isEmpty();
+            MOCK_ACTIVE = mAddedProv.contains(LocationManager.GPS_PROVIDER);
+            if (MOCK_ACTIVE && mCarLoc != null) injectAll(mCarLoc);
         } else {
             MOCK_ACTIVE = false;
-            if (mProviderAdded) {
-                try { mLm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false); } catch (Exception ignore) {}
-                try { mLm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
-                mProviderAdded = false;
+            for (String prov : mAddedProv) {
+                try { mLm.setTestProviderEnabled(prov, false); } catch (Exception ignore) {}
+                try { mLm.removeTestProvider(prov); } catch (Exception ignore) {}
             }
+            mAddedProv.clear();
+            mProviderAdded = false;
         }
+    }
+
+    /** Отдаёт фикс во все подменённые провайдеры (у каждого — своё имя провайдера). */
+    private void injectAll(Location base) {
+        for (String prov : mAddedProv) {
+            try { mLm.setTestProviderLocation(prov, cloneFor(prov, base)); }
+            catch (Exception e) { /* отдельный провайдер мог отвалиться — не критично */ }
+        }
+    }
+
+    private Location cloneFor(String prov, Location b) {
+        Location c = new Location(prov);
+        c.setLatitude(b.getLatitude());
+        c.setLongitude(b.getLongitude());
+        if (b.hasAltitude()) c.setAltitude(b.getAltitude());
+        if (b.hasBearing())  c.setBearing(b.getBearing());
+        if (b.hasSpeed())    c.setSpeed(b.getSpeed());
+        c.setAccuracy(b.hasAccuracy() ? b.getAccuracy() : 5f);
+        c.setTime(System.currentTimeMillis());
+        c.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        return c;
     }
 
     // ---------------------------------------------------------------- служебное
@@ -560,6 +688,7 @@ public class BridgeService extends Service {
 
     @Override public void onDestroy() {
         try { unregisterReceiver(mNavRx); } catch (Exception ignore) {}
+        mWatchOn = false;
         if (mOverlay != null) mOverlay.hide();
         stopAll();
         RUNNING = false;
