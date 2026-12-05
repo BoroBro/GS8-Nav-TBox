@@ -57,7 +57,7 @@ public class NavNotificationListener extends NotificationListenerService {
     @Override public void onNotificationPosted(StatusBarNotification sbn) { handle(sbn); }
 
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
-        Notification n = sbn.notification;
+        Notification n = sbn.getNotification();
         if (n != null && isNav(sbn.getPackageName(), n.category) && last != null) {
             last.navigating = false;
         }
@@ -70,7 +70,7 @@ public class NavNotificationListener extends NotificationListenerService {
     }
 
     private void handle(StatusBarNotification sbn) {
-        Notification n = sbn.notification;
+        Notification n = sbn.getNotification();
         if (n == null) return;
         String pkg = sbn.getPackageName();
         if (!isNav(pkg, n.category)) return;
