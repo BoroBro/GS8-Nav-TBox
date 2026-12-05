@@ -143,6 +143,7 @@ public class BridgeService extends Service {
     private boolean mNavTickOn = false, mNavRxOn = false;
     private Thread mNavRxThread; private DatagramSocket mNavRxSock;
     private HudOut mHudOut;
+    private StockNavGuard mStockGuard;
     private Handler mH;
     private HandlerThread mHt;
 
@@ -715,6 +716,10 @@ public class BridgeService extends Service {
             }
             // ГУ: получили манёвр -> рисуем или гасим
             if (HUD_OUT && mHudOut != null) {
+                // подавляем штатное ведение, чтобы «Карта» не конфликтовала за приборку
+                if (mStockGuard == null) { mStockGuard = new StockNavGuard(); mStockGuard.bind(this); }
+                if (mStockGuard.isRunning()) mStockGuard.stop(this);
+
                 long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (SystemClock.elapsedRealtime() - BNAV_MS);
                 if (age < 4000) mHudOut.showManeuver(BNAV_TBT, BNAV_DIST, BNAV_DEST);
                 else mHudOut.clear();
@@ -788,6 +793,7 @@ public class BridgeService extends Service {
         stopSink(); stopHelloRx(); stopGnss(); releaseLocks();
         mNavTickOn = false; stopNavRx();
         if (mHudOut != null) { try { mHudOut.clear(); } catch (Exception ignore) {} }
+        if (mStockGuard != null) { try { mStockGuard.unbind(); } catch (Exception ignore) {} mStockGuard = null; }
     }
 
     @Override public void onDestroy() {

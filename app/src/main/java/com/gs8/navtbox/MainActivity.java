@@ -40,15 +40,20 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         mPrefs = getSharedPreferences(BridgeService.PREFS, MODE_PRIVATE);
 
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.HORIZONTAL);
+
+        // левая колонка (~40%): кнопки и конфигурация, прокручивается
         ScrollView sv = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = 16;
         root.setPadding(pad, pad, pad, pad);
         sv.addView(root);
+        outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v1.7)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v1.8)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -161,9 +166,14 @@ public class MainActivity extends Activity {
         mStatus.setTextColor(Color.parseColor("#00E676"));
         mStatus.setBackgroundColor(Color.parseColor("#101010"));
         mStatus.setPadding(pad, pad, pad, pad);
-        root.addView(mStatus);
+        mStatus.setTextSize(12);
 
-        setContentView(sv);
+        // правая колонка (~60%): лог во всю высоту, прокручивается независимо
+        ScrollView logSv = new ScrollView(this);
+        logSv.addView(mStatus);
+        outer.addView(logSv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 60f));
+
+        setContentView(outer);
         needPerms();
         apply();
     }
@@ -283,6 +293,10 @@ public class MainActivity extends Activity {
               .append(BridgeService.BNAV_DEST).append("м  (").append(a).append(" c назад)\n");
         }
         if (HudOut.available) sb.append("HudOut: ").append(HudOut.status).append('\n');
+        if (mPrefs.getBoolean(BridgeService.K_HUD, false)) {
+            sb.append("штатная навигация: ").append(StockNavGuard.bound ? "под наблюдением" : "не привязан")
+              .append(", подавлена ").append(StockNavGuard.stopped).append(" раз\n");
+        }
 
         sb.append("\n—— МАНЁВРЫ ИЗ УВЕДОМЛЕНИЯ (бокс) ——\n");
         sb.append("профиль: ").append(mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO"))
