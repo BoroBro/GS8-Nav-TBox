@@ -717,8 +717,8 @@ public class BridgeService extends Service {
             // ГУ: получили манёвр -> рисуем или гасим
             if (HUD_OUT && mHudOut != null) {
                 // подавляем штатное ведение, чтобы «Карта» не конфликтовала за приборку
-                if (mStockGuard == null) { mStockGuard = new StockNavGuard(); mStockGuard.bind(this); }
-                if (mStockGuard.isRunning()) mStockGuard.stop(this);
+                if (mStockGuard == null) { mStockGuard = new StockNavGuard(); mStockGuard.bind(BridgeService.this); }
+                if (mStockGuard.isRunning()) mStockGuard.stop(BridgeService.this);
 
                 long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (SystemClock.elapsedRealtime() - BNAV_MS);
                 if (age < 4000) mHudOut.showManeuver(BNAV_TBT, BNAV_DIST, BNAV_DEST);
