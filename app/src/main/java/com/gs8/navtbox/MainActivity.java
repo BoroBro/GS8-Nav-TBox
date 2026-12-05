@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         sv.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v1.4)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v1.5)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -120,6 +120,17 @@ public class MainActivity extends Activity {
         addBtn(root, "Батарея: снять ограничения для приложения", new View.OnClickListener() { public void onClick(View v) {
             try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
             catch (Exception e) { toast("Настройка недоступна"); }
+        }});
+        addBtn(root, "Доступ к уведомлениям (чтение манёвров)", new View.OnClickListener() { public void onClick(View v) {
+            try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
+            catch (Exception e) { toast("Откройте: Настройки → Доступ к уведомлениям"); }
+        }});
+        addBtn(root, "Профиль навигатора: AUTO / YANDEX / GENERIC", new View.OnClickListener() { public void onClick(View v) {
+            String cur = mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO");
+            String nxt = cur.equals("AUTO") ? "YANDEX" : cur.equals("YANDEX") ? "GENERIC" : "AUTO";
+            mPrefs.edit().putString(BridgeService.K_NAV_PROFILE, nxt).apply();
+            toast("Профиль навигатора: " + nxt);
+            render();
         }});
 
         mStatus = new TextView(this);
@@ -230,6 +241,25 @@ public class MainActivity extends Activity {
               .append(BridgeService.NAV_ETA).append('\n');
         }
         if (!BridgeService.LAST_FIX.isEmpty()) sb.append("\nпоследний фикс: ").append(BridgeService.LAST_FIX);
+        sb.append("\n—— МАНЁВРЫ ИЗ УВЕДОМЛЕНИЯ (бокс) ——\n");
+        sb.append("профиль: ").append(mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO"))
+          .append("   слушатель: ").append(NavNotificationListener.connected ? "подключён ✓" : "нет доступа")
+          .append('\n');
+        sb.append("пакет: ").append(NavNotificationListener.lastPackage)
+          .append("   событий: ").append(NavNotificationListener.count).append('\n');
+        NavParsers.NavManeuver nm = NavNotificationListener.last;
+        if (nm != null) {
+            long age = NavNotificationListener.lastMs == 0 ? -1
+                    : (System.currentTimeMillis() - NavNotificationListener.lastMs) / 1000;
+            sb.append("манёвр: ").append(nm.toString()).append('\n');
+            sb.append("возраст: ").append(age < 0 ? "—" : (age + " c")).append('\n');
+        } else {
+            sb.append("манёвров пока не приходило\n");
+        }
+        if (!NavNotificationListener.lastRawDump.isEmpty()) {
+            sb.append("-- сырой дамп --\n").append(NavNotificationListener.lastRawDump).append('\n');
+        }
+
         mStatus.setText(sb.toString());
     }
 

@@ -53,6 +53,7 @@ public class BridgeService extends Service {
     public static final String K_OVERLAY = "overlay_on";     // плавающая плашка поверх окон
     public static final String K_OVL_X   = "overlay_x";
     public static final String K_OVL_Y   = "overlay_y";
+    public static final String K_NAV_PROFILE = "nav_profile";  // AUTO/YANDEX/GENERIC
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
