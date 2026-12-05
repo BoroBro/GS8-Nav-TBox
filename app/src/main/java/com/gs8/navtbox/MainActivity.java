@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         sv.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v1.1)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v1.2)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -96,6 +96,20 @@ public class MainActivity extends Activity {
             BridgeService.SMOOTH = lvl > 0;
             apply(); toast("Сглаживание: " + BridgeService.smoothName(lvl));
         }});
+        addBtn(root, "ПЛАШКА поверх окон: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_OVERLAY, false);
+            if (on && !OverlayWidget.canShow(MainActivity.this)) {
+                toast("Нужно разрешение «поверх других приложений»");
+                askOverlayPerm();
+                return;
+            }
+            mPrefs.edit().putBoolean(BridgeService.K_OVERLAY, on).apply();
+            BridgeService.OVERLAY_ON = on;
+            apply(); toast(on ? "Плашка включена — тащи пальцем" : "Плашка скрыта");
+        }});
+        addBtn(root, "Разрешение «поверх других приложений»", new View.OnClickListener() { public void onClick(View v) {
+            askOverlayPerm();
+        }});
         addBtn(root, "Настройки локации", new View.OnClickListener() { public void onClick(View v) {
             startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
         }});
@@ -128,6 +142,19 @@ public class MainActivity extends Activity {
         root.addView(b);
     }
 
+    /** Открывает системный экран выдачи разрешения «поверх других приложений». */
+    private void askOverlayPerm() {
+        if (OverlayWidget.canShow(this)) { toast("Разрешение уже есть"); return; }
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)); }
+            catch (Exception e2) { toast("Откройте настройку вручную: поверх других приложений"); }
+        }
+    }
+
     private void needPerms() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERM);
@@ -155,6 +182,8 @@ public class MainActivity extends Activity {
         boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
         sb.append("сервис: ").append(BridgeService.RUNNING ? "РАБОТАЕТ" : "остановлен")
           .append("   автозапуск: ").append((src || sink) ? "вкл" : "выкл").append('\n');
+        sb.append("плашка: ").append(mPrefs.getBoolean(BridgeService.K_OVERLAY, false) ? "ВКЛ" : "выкл")
+          .append(OverlayWidget.canShow(this) ? "" : "  (нет разрешения!)").append('\n');
         sb.append("свои спутники: видно ").append(BridgeService.OWN_VIEW)
           .append(", в фиксе ").append(BridgeService.OWN_USED)
           .append(", C/N0 ").append(String.format(Locale.US, "%.0f", BridgeService.OWN_CN0)).append('\n');

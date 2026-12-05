@@ -12,7 +12,8 @@ public class BootReceiver extends BroadcastReceiver {
         SharedPreferences p = ctx.getSharedPreferences(BridgeService.PREFS, Context.MODE_PRIVATE);
         boolean src  = p.getBoolean(BridgeService.K_SRC, false);
         boolean sink = p.getBoolean(BridgeService.K_SINK, false);
-        if (!src && !sink) return;
+        boolean ovl  = p.getBoolean(BridgeService.K_OVERLAY, false);
+        if (!src && !sink && !ovl) return;
         Intent svc = new Intent(ctx, BridgeService.class);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(svc);

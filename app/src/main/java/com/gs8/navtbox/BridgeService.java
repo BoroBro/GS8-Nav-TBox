@@ -50,6 +50,9 @@ public class BridgeService extends Service {
     public static final String K_OFFSET = "test_offset";
     public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
+    public static final String K_OVERLAY = "overlay_on";     // плавающая плашка поверх окон
+    public static final String K_OVL_X   = "overlay_x";
+    public static final String K_OVL_Y   = "overlay_y";
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -79,6 +82,13 @@ public class BridgeService extends Service {
     public static volatile int     INJECTED = 0;        // сколько подстановок сделано
     public static volatile String  LAST_FIX = "";
 
+    // действующий фикс на GPS_PROVIDER — то, что реально видят приложения бокса
+    // (в режиме МАШИНА это подставленные данные ГУ, в режиме БОКС — свой приёмник)
+    public static volatile double  EFF_LAT = 0, EFF_LON = 0;
+    public static volatile float   EFF_ACC = -1f, EFF_SPD = -1f;
+
+    public static volatile boolean OVERLAY_ON = false;
+
     // ---- манёвры из HUR (NAVIGATION_UPDATE) ----
     public static final String ACT_NAV = "com.andrerinas.headunitrevived.NAVIGATION_UPDATE";
     public static volatile int    NAV_DIST = -1, NAV_TIME = -1, NAV_EVENT = -1;
@@ -91,6 +101,7 @@ public class BridgeService extends Service {
 
     private LocationManager mLm;
     private SharedPreferences mPrefs;
+    private OverlayWidget mOverlay;
     private PowerManager.WakeLock mWake;
     private WifiManager.MulticastLock mMcLock;
 
@@ -153,18 +164,20 @@ public class BridgeService extends Service {
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
+        OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
         RUNNING = true;
         apply();
         return START_STICKY;
     }
 
     private void apply() {
-        if (!SRC_ON && !SINK_ON) { stopAll(); stopSelf(); RUNNING = false; return; }
+        if (!SRC_ON && !SINK_ON && !OVERLAY_ON) { stopAll(); stopSelf(); RUNNING = false; return; }
         acquireLocks();
         startGnss();                         // нужен и источнику (отдаём), и приёмнику (запасной GPS «тёплый»)
         if (SINK_ON) startSink(); else stopSink();
         if (SRC_ON)  startHelloRx(); else stopHelloRx();
         if (SINK_ON) startHelloTx(); else stopHelloTx();
+        applyOverlay();
         notifyUpdate();
     }
 
@@ -174,6 +187,10 @@ public class BridgeService extends Service {
             LAST_FIX = String.format(Locale.US, "%s %.6f, %.6f  точн %.1f м",
                     loc.getProvider(), loc.getLatitude(), loc.getLongitude(),
                     loc.hasAccuracy() ? loc.getAccuracy() : -1f);
+            EFF_LAT = loc.getLatitude();
+            EFF_LON = loc.getLongitude();
+            EFF_ACC = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
+            EFF_SPD = loc.hasSpeed() ? loc.getSpeed() : -1f;
             if (SRC_ON) { mLastSendMs = SystemClock.elapsedRealtime(); sendUdp(loc); }
         }
         @Override public void onStatusChanged(String p, int s, Bundle e) {}
@@ -318,6 +335,16 @@ public class BridgeService extends Service {
         mSinkThread.start();
         mH.postDelayed(mEval, EVAL_MS);
         mH.postDelayed(mExtrap, EXTRA_MS);
+    }
+
+    /** Показывает или убирает плавающую плашку по текущей настройке. */
+    void applyOverlay() {
+        if (mOverlay == null) mOverlay = new OverlayWidget(this);
+        if (OVERLAY_ON && RUNNING) {
+            if (!mOverlay.isShown()) mOverlay.show();
+        } else {
+            if (mOverlay.isShown()) mOverlay.hide();
+        }
     }
 
     private void stopSink() {
@@ -529,6 +556,7 @@ public class BridgeService extends Service {
 
     @Override public void onDestroy() {
         try { unregisterReceiver(mNavRx); } catch (Exception ignore) {}
+        if (mOverlay != null) mOverlay.hide();
         stopAll();
         RUNNING = false;
         if (mHt != null) mHt.quitSafely();

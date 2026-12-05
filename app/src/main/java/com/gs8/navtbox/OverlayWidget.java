@@ -1,0 +1,244 @@
+package com.gs8.navtbox;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.Locale;
+
+/**
+ * Плавающая плашка поверх всех окон: режим арбитра, координаты, точность,
+ * спутники и скорость. Двигается пальцем, позицию помнит между запусками.
+ *
+ * Живёт в BridgeService, а не в активности, — чтобы оставаться на экране,
+ * когда приложение свёрнуто.
+ */
+public class OverlayWidget {
+
+    private static final String TAG = "NavTBoxOverlay";
+    private static final int REFRESH_MS = 500;
+
+    private final Context mCtx;
+    private final SharedPreferences mPrefs;
+    private final Handler mH = new Handler(Looper.getMainLooper());
+
+    private WindowManager mWm;
+    private WindowManager.LayoutParams mLp;
+    private LinearLayout mRoot;
+    private TextView mMode, mCoord, mAcc, mSats;
+    private boolean mShown = false;
+
+    public OverlayWidget(Context ctx) {
+        mCtx = ctx.getApplicationContext();
+        mPrefs = mCtx.getSharedPreferences(BridgeService.PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** Есть ли разрешение «поверх других приложений». */
+    public static boolean canShow(Context c) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        return Settings.canDrawOverlays(c);
+    }
+
+    public boolean isShown() { return mShown; }
+
+    // ------------------------------------------------------------------ показ
+
+    @SuppressLint("ClickableViewAccessibility")
+    public void show() {
+        if (mShown) return;
+        if (!canShow(mCtx)) {
+            Log.w(TAG, "нет разрешения SYSTEM_ALERT_WINDOW");
+            return;
+        }
+        try {
+            mWm = (WindowManager) mCtx.getSystemService(Context.WINDOW_SERVICE);
+            build();
+
+            int type = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+
+            mLp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+            mLp.gravity = Gravity.TOP | Gravity.START;
+            mLp.x = mPrefs.getInt(BridgeService.K_OVL_X, 24);
+            mLp.y = mPrefs.getInt(BridgeService.K_OVL_Y, 120);
+
+            mRoot.setOnTouchListener(new Drag());
+            mWm.addView(mRoot, mLp);
+            mShown = true;
+            mH.post(mTick);
+            Log.i(TAG, "виджет показан в " + mLp.x + "," + mLp.y);
+        } catch (Exception e) {
+            Log.w(TAG, "show: " + e);
+            mShown = false;
+        }
+    }
+
+    public void hide() {
+        mH.removeCallbacks(mTick);
+        if (mRoot != null && mWm != null) {
+            try { mWm.removeView(mRoot); } catch (Exception ignore) {}
+        }
+        mRoot = null;
+        mShown = false;
+    }
+
+    // ------------------------------------------------------------------ вид
+
+    private int dp(float v) { return (int) (v * mCtx.getResources().getDisplayMetrics().density + 0.5f); }
+
+    private void build() {
+        mRoot = new LinearLayout(mCtx);
+        mRoot.setOrientation(LinearLayout.VERTICAL);
+        mRoot.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(205, 0, 0, 0));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
+        mRoot.setBackground(bg);
+
+        mMode  = row(15f, boldMono());
+        mCoord = row(13f, null);
+        mAcc   = row(13f, null);
+        mSats  = row(12f, null);
+        mSats.setTextColor(Color.argb(190, 255, 255, 255));
+    }
+
+    private android.graphics.Typeface boldMono() {
+        return android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE,
+                android.graphics.Typeface.BOLD);
+    }
+
+    private TextView row(float size, android.graphics.Typeface tf) {
+        TextView t = new TextView(mCtx);
+        t.setTextSize(size);
+        t.setTextColor(Color.WHITE);
+        t.setTypeface(tf != null ? tf : android.graphics.Typeface.MONOSPACE);
+        t.setIncludeFontPadding(false);
+        mRoot.addView(t);
+        return t;
+    }
+
+    // ------------------------------------------------------------------ данные
+
+    private final Runnable mTick = new Runnable() {
+        @Override public void run() {
+            if (!mShown) return;
+            update();
+            mH.postDelayed(this, REFRESH_MS);
+        }
+    };
+
+    private void update() {
+        if (mMode == null) return;
+
+        boolean sink = BridgeService.SINK_ON;
+        boolean car  = BridgeService.MOCK_ACTIVE;
+
+        if (!BridgeService.RUNNING) {
+            mMode.setText("— СТОП —");
+            mMode.setTextColor(Color.argb(255, 180, 180, 180));
+        } else if (!sink && !BridgeService.SRC_ON) {
+            mMode.setText("МОНИТОР");
+            mMode.setTextColor(Color.argb(255, 170, 170, 170));
+        } else if (!sink) {
+            mMode.setText("ИСТОЧНИК");
+            mMode.setTextColor(Color.argb(255, 120, 190, 255));
+        } else if (car) {
+            mMode.setText("МАШИНА");
+            mMode.setTextColor(Color.argb(255, 0, 230, 90));
+        } else {
+            mMode.setText("БОКС");
+            mMode.setTextColor(Color.argb(255, 255, 185, 0));
+        }
+
+        double lat = BridgeService.EFF_LAT, lon = BridgeService.EFF_LON;
+        if (lat == 0 && lon == 0) mCoord.setText("координат нет");
+        else mCoord.setText(String.format(Locale.US, "%.5f, %.5f", lat, lon));
+
+        float acc = BridgeService.EFF_ACC;
+        float spd = BridgeService.EFF_SPD;
+        mAcc.setText(String.format(Locale.US, "%s   %s",
+                acc > 0 ? ("±" + String.format(Locale.US, "%.1f", acc) + " м") : "± —",
+                spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч"));
+
+        // в режиме МАШИНА значимы спутники ГУ, свои показываем справочно
+        String carSats = BridgeService.CAR_SATS < 0 ? "—" : String.valueOf(BridgeService.CAR_SATS);
+        mSats.setText(String.format(Locale.US, "спутн: ГУ %s | свои %d/%d",
+                carSats, BridgeService.OWN_USED, BridgeService.OWN_VIEW));
+    }
+
+    // ------------------------------------------------------------------ перенос
+
+    private class Drag implements View.OnTouchListener {
+        private int startX, startY;
+        private float touchX, touchY;
+        private boolean moved;
+
+        @Override public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = mLp.x; startY = mLp.y;
+                    touchX = e.getRawX(); touchY = e.getRawY();
+                    moved = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    int nx = startX + (int) (e.getRawX() - touchX);
+                    int ny = startY + (int) (e.getRawY() - touchY);
+                    if (Math.abs(nx - startX) > dp(2) || Math.abs(ny - startY) > dp(2)) moved = true;
+                    mLp.x = nx; mLp.y = ny;
+                    try { mWm.updateViewLayout(mRoot, mLp); } catch (Exception ignore) {}
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (moved) {
+                        clamp();
+                        mPrefs.edit()
+                              .putInt(BridgeService.K_OVL_X, mLp.x)
+                              .putInt(BridgeService.K_OVL_Y, mLp.y)
+                              .apply();
+                        Log.i(TAG, "позиция сохранена " + mLp.x + "," + mLp.y);
+                    }
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    /** Не даём уехать за край экрана. */
+    private void clamp() {
+        try {
+            int sw = mCtx.getResources().getDisplayMetrics().widthPixels;
+            int sh = mCtx.getResources().getDisplayMetrics().heightPixels;
+            int w = mRoot.getWidth() > 0 ? mRoot.getWidth() : dp(150);
+            int h = mRoot.getHeight() > 0 ? mRoot.getHeight() : dp(80);
+            int margin = dp(4);
+            if (mLp.x < margin) mLp.x = margin;
+            if (mLp.y < margin) mLp.y = margin;
+            if (mLp.x > sw - w - margin) mLp.x = Math.max(margin, sw - w - margin);
+            if (mLp.y > sh - h - margin) mLp.y = Math.max(margin, sh - h - margin);
+            mWm.updateViewLayout(mRoot, mLp);
+        } catch (Exception ignore) {}
+    }
+}
