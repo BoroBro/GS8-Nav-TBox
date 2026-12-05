@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         sv.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v1.6)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v1.7)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -143,6 +143,17 @@ public class MainActivity extends Activity {
             BridgeService.ARB_MODE = nxt;
             apply();
             toast("Арбитр: " + (nxt.equals("HU") ? "ГУ-приоритет" : "BEST (по спутникам)"));
+        }});
+        addBtn(root, "Вывод манёвров на HUD (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_HUD, false);
+            if (on && !HudOut.hasMeter(MainActivity.this)) {
+                toast("Это не ГУ: MeterController не найден — вывод на HUD тут недоступен");
+                return;
+            }
+            mPrefs.edit().putBoolean(BridgeService.K_HUD, on).apply();
+            apply();
+            toast(on ? "Вывод на HUD включён" : "Вывод на HUD выключен");
+            render();
         }});
 
         mStatus = new TextView(this);
@@ -259,6 +270,20 @@ public class MainActivity extends Activity {
               .append(BridgeService.NAV_ETA).append('\n');
         }
         if (!BridgeService.LAST_FIX.isEmpty()) sb.append("\nпоследний фикс: ").append(BridgeService.LAST_FIX);
+        sb.append("\n—— МАНЁВРЫ -> HUD ——\n");
+        sb.append("MeterController (это ГУ): ").append(HudOut.hasMeter(this) ? "есть ✓" : "нет (это бокс)").append('\n');
+        sb.append("вывод на HUD: ").append(mPrefs.getBoolean(BridgeService.K_HUD, false) ? "ВКЛ" : "выкл")
+          .append("   ").append(HudOut.available ? "MapBus ✓" : HudOut.status).append('\n');
+        sb.append("манёвров: послано ").append(BridgeService.BNAV_TX)
+          .append("  принято ").append(BridgeService.BNAV_RX_CNT).append('\n');
+        if (BridgeService.BNAV_MS != 0) {
+            long a = (SystemClock.elapsedRealtime() - BridgeService.BNAV_MS) / 1000;
+            sb.append("последний принятый: tbt=").append(BridgeService.BNAV_TBT)
+              .append(" ").append(BridgeService.BNAV_DIST).append("м  до цели ")
+              .append(BridgeService.BNAV_DEST).append("м  (").append(a).append(" c назад)\n");
+        }
+        if (HudOut.available) sb.append("HudOut: ").append(HudOut.status).append('\n');
+
         sb.append("\n—— МАНЁВРЫ ИЗ УВЕДОМЛЕНИЯ (бокс) ——\n");
         sb.append("профиль: ").append(mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO"))
           .append("   слушатель: ").append(NavNotificationListener.connected ? "подключён ✓" : "нет доступа")

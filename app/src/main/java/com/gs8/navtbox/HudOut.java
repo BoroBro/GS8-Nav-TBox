@@ -1,0 +1,98 @@
+package com.gs8.navtbox;
+
+import android.content.Context;
+import android.util.Log;
+
+import java.lang.reflect.Method;
+
+import dalvik.system.DexClassLoader;
+
+/**
+ * Вывод манёвра на приборку/HUD (сторона ГУ). Грузит родные классы штатного
+ * MeterController и вызывает его MapBus — кадр строит заводской код, формат гарантирован.
+ * Проверено: обычное /data-приложение без рута доходит до MCU-HAL (permissive SELinux).
+ *
+ * Цепочка: new MapBus() -> MeterCanBus.getCanBus() -> CanProxy.sendCanDataToMcu -> MCU.
+ * Значения полей — см. docs/cluster-hud.md (sendNaviSt/IconTBT/Dist/DistUnit, таблица MapIcon).
+ */
+public class HudOut {
+
+    public static final String TAG = "GS8HudOut";
+    private static final String MC_PKG  = "com.zhonghong.meter";
+    private static final String MC_APK  = "/system/priv-app/MeterController/MeterController.apk";
+    private static final String CLS_MAPBUS = "com.zhonghong.meter.bridge.MapBus";
+
+    public static volatile boolean available = false;   // MeterController есть и MapBus поднялся
+    public static volatile String  status = "не инициализирован";
+    public static volatile int     sent = 0;
+
+    private Object mBus;
+    private Method mSt, mRoad, mUnit, mDist, mIcon, mDestUnit, mDestDist;
+    private boolean mNavOn = false;
+
+    /** Есть ли на этом устройстве штатный MeterController (то есть это ГУ). */
+    public static boolean hasMeter(Context ctx) {
+        try { ctx.getPackageManager().getPackageInfo(MC_PKG, 0); return true; }
+        catch (Exception e) { return false; }
+    }
+
+    /** Ленивая инициализация MapBus. true — готов выводить. */
+    public synchronized boolean init(Context ctx) {
+        if (mBus != null) return true;
+        try {
+            DexClassLoader dcl = new DexClassLoader(MC_APK,
+                    ctx.getApplicationContext().getCodeCacheDir().getAbsolutePath(), null,
+                    HudOut.class.getClassLoader());
+            Class<?> mb = dcl.loadClass(CLS_MAPBUS);
+            mBus = mb.getConstructor().newInstance();
+            mSt       = mb.getMethod("sendNaviSt", int.class);
+            mRoad     = mb.getMethod("sendRoadChangeFlag", int.class);
+            mUnit     = mb.getMethod("sendNaviDistUnit", int.class);
+            mDist     = mb.getMethod("sendNaviDist", int.class);
+            mIcon     = mb.getMethod("sendNaviIconTBT", int.class);
+            try { mDestUnit = mb.getMethod("sendMaviDestDistUnit", int.class); } catch (Throwable ignore) {}
+            try { mDestDist = mb.getMethod("sendNaviDestDistInfo", int.class); } catch (Throwable ignore) {}
+            available = true;
+            status = "MapBus готов";
+            Log.i(TAG, "MapBus инициализирован");
+            return true;
+        } catch (Throwable t) {
+            Throwable c = t.getCause() != null ? t.getCause() : t;
+            available = false;
+            status = "ошибка init: " + c;
+            Log.w(TAG, "init", t);
+            return false;
+        }
+    }
+
+    /** Нарисовать манёвр. distMeters<0 — только статус/иконка. destMeters<0 — не трогаем. */
+    public synchronized void showManeuver(int tbt, int distMeters, int destMeters) {
+        if (mBus == null) return;
+        try {
+            mSt.invoke(mBus, 3);                 // навигация идёт
+            mRoad.invoke(mBus, 0);
+            if (distMeters >= 0) {
+                mUnit.invoke(mBus, distMeters <= 1000 ? 1 : 2);
+                mDist.invoke(mBus, distMeters);
+            }
+            if (tbt > 0) mIcon.invoke(mBus, tbt);
+            if (destMeters >= 0 && mDestDist != null) {
+                if (mDestUnit != null) mDestUnit.invoke(mBus, destMeters <= 1000 ? 1 : 2);
+                mDestDist.invoke(mBus, destMeters);
+            }
+            mNavOn = true;
+            sent++;
+            status = "манёвр: tbt=" + tbt + " " + distMeters + "м (всего " + sent + ")";
+        } catch (Throwable t) {
+            Log.w(TAG, "show", t);
+            status = "ошибка show: " + t;
+        }
+    }
+
+    /** Погасить вывод (ведение завершено). */
+    public synchronized void clear() {
+        if (mBus == null || !mNavOn) return;
+        try { mSt.invoke(mBus, 4); mNavOn = false; status = "погашено"; }
+        catch (Throwable t) { Log.w(TAG, "clear", t); }
+    }
+}

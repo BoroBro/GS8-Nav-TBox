@@ -44,6 +44,7 @@ public class BridgeService extends Service {
 
     public static final int PORT_DATA  = 50505;   // ГУ -> бокс (координаты)
     public static final int PORT_HELLO = 50506;   // бокс -> ГУ (анонс, чтобы найти друг друга)
+    public static final int PORT_NAV   = 50507;   // бокс -> ГУ (манёвры для HUD)
 
     public static final String PREFS    = "navtbox";
     public static final String K_SRC    = "src_on";
@@ -57,6 +58,7 @@ public class BridgeService extends Service {
     public static final String K_OVL_Y   = "overlay_y";
     public static final String K_NAV_PROFILE = "nav_profile";  // AUTO/YANDEX/GENERIC
     public static final String K_ARB_MODE = "arb_mode";        // HU/BEST
+    public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -94,6 +96,10 @@ public class BridgeService extends Service {
     public static volatile int     GNSS_KICKS = 0;     // сколько раз watchdog перезапускал GNSS
     public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
     public static volatile String  ARB_MODE = "HU";    // режим арбитра
+    public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
+    public static volatile int     BNAV_TX = 0, BNAV_RX_CNT = 0;   // счётчики манёвров моста
+    public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
+    public static volatile long    BNAV_MS = 0;        // когда ГУ принял манёвр (elapsedRealtime)
 
     // действующий фикс на GPS_PROVIDER — то, что реально видят приложения бокса
     // (в режиме МАШИНА это подставленные данные ГУ, в режиме БОКС — свой приёмник)
@@ -134,6 +140,9 @@ public class BridgeService extends Service {
     private int mSeqIn = -1;                     // последний принятый seq
     private boolean mWatchOn = false;
     private final List<String> mAddedProv = new ArrayList<>();
+    private boolean mNavTickOn = false, mNavRxOn = false;
+    private Thread mNavRxThread; private DatagramSocket mNavRxSock;
+    private HudOut mHudOut;
     private Handler mH;
     private HandlerThread mHt;
 
@@ -199,6 +208,7 @@ public class BridgeService extends Service {
         if (SRC_ON)  startHelloRx(); else stopHelloRx();
         if (SINK_ON) startHelloTx(); else stopHelloTx();
         applyOverlay();
+        applyNav();
         notifyUpdate();
     }
 
@@ -682,8 +692,102 @@ public class BridgeService extends Service {
         try { if (mMcLock != null && mMcLock.isHeld()) mMcLock.release(); } catch (Exception ignore) {}
     }
 
+    // Манёвры: бокс (SINK) читает уведомление и шлёт на ГУ; ГУ (где есть MeterController)
+    // принимает и рисует на HUD через MapBus. Разбор уведомления — NavNotificationListener.
+    private void applyNav() {
+        startNavRx();                               // слушаем манёвры (ГУ использует, бокс игнорит)
+        HUD_OUT = mPrefs.getBoolean(K_HUD, false);
+        if (HUD_OUT && mHudOut == null && HudOut.hasMeter(this)) {
+            mHudOut = new HudOut();
+            mHudOut.init(this);
+        }
+        if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, 1000); }
+    }
+
+    private final Runnable mNavTick = new Runnable() { public void run() {
+        try {
+            // БОКС: есть свежий разобранный манёвр -> шлём на ГУ
+            NavParsers.NavManeuver m = NavNotificationListener.last;
+            if (SINK_ON && m != null && m.navigating) {
+                long age = NavNotificationListener.lastMs == 0 ? Long.MAX_VALUE
+                        : (System.currentTimeMillis() - NavNotificationListener.lastMs);
+                if (age < 6000) sendNav(m);
+            }
+            // ГУ: получили манёвр -> рисуем или гасим
+            if (HUD_OUT && mHudOut != null) {
+                long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (SystemClock.elapsedRealtime() - BNAV_MS);
+                if (age < 4000) mHudOut.showManeuver(BNAV_TBT, BNAV_DIST, BNAV_DEST);
+                else mHudOut.clear();
+            }
+        } catch (Exception ignore) {}
+        if (mNavTickOn) mH.postDelayed(this, 1000);
+    }};
+
+    private void sendNav(NavParsers.NavManeuver m) {
+        try {
+            int dest = NavParsers.parseDistance(m.remaining);
+            String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d",
+                    m.tbt, m.distMeters, dest, m.navigating ? 1 : 0);
+            byte[] data = msg.getBytes("UTF-8");
+            DatagramSocket s = new DatagramSocket();
+            s.setBroadcast(true);
+            InetAddress b = broadcastAddr();
+            if (b != null) s.send(new DatagramPacket(data, data.length, b, PORT_NAV));
+            if (PEER != null && !PEER.isEmpty()) {
+                try { s.send(new DatagramPacket(data, data.length, InetAddress.getByName(PEER), PORT_NAV)); }
+                catch (Exception ignore) {}
+            }
+            s.close();
+            BNAV_TX++;
+        } catch (Exception e) { Log.w(TAG, "navtx: " + e); }
+    }
+
+    private void startNavRx() {
+        if (mNavRxOn) return;
+        mNavRxOn = true;
+        mNavRxThread = new Thread(new Runnable() { public void run() {
+            DatagramSocket sock = null;
+            try {
+                sock = new DatagramSocket(PORT_NAV);
+                sock.setSoTimeout(2000);
+                mNavRxSock = sock;
+                byte[] buf = new byte[256];
+                while (mNavRxOn) {
+                    try {
+                        DatagramPacket pk = new DatagramPacket(buf, buf.length);
+                        sock.receive(pk);
+                        String s = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
+                        if (s.startsWith("NV1,")) {
+                            String[] f = s.split(",");
+                            int nav = (f.length > 4) ? Integer.parseInt(f[4]) : 1;
+                            if (nav == 1) {
+                                BNAV_TBT  = Integer.parseInt(f[1]);
+                                BNAV_DIST = Integer.parseInt(f[2]);
+                                BNAV_DEST = Integer.parseInt(f[3]);
+                                BNAV_MS   = SystemClock.elapsedRealtime();
+                                BNAV_RX_CNT++;
+                            } else {
+                                BNAV_MS = 0;   // ведение кончилось -> дадим HUD погаснуть
+                            }
+                        }
+                    } catch (java.net.SocketTimeoutException te) { /* ждём */ }
+                    catch (Exception e) { /* кривой пакет — пропускаем */ }
+                }
+            } catch (Exception e) { Log.w(TAG, "navrx: " + e); }
+            finally { if (sock != null) { try { sock.close(); } catch (Exception ignore) {} } }
+        }}, "navtbox-navrx");
+        mNavRxThread.start();
+    }
+
+    private void stopNavRx() {
+        mNavRxOn = false;
+        if (mNavRxSock != null) { try { mNavRxSock.close(); } catch (Exception ignore) {} }
+    }
+
     private void stopAll() {
         stopSink(); stopHelloRx(); stopGnss(); releaseLocks();
+        mNavTickOn = false; stopNavRx();
+        if (mHudOut != null) { try { mHudOut.clear(); } catch (Exception ignore) {} }
     }
 
     @Override public void onDestroy() {
