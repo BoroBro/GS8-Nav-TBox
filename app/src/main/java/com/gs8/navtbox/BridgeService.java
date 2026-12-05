@@ -6,7 +6,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.BroadcastReceiver;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.GnssStatus;
@@ -47,6 +49,7 @@ public class BridgeService extends Service {
     public static final String K_PEER   = "peer_ip";
     public static final String K_OFFSET = "test_offset";
     public static final String K_SMOOTH = "smooth";
+    public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -56,7 +59,9 @@ public class BridgeService extends Service {
     private static final int   UP_STREAK   = 2;
     private static final int   DOWN_STREAK = 3;
     private static final long  EXTRA_MS     = 200;   // шаг подстановки (5 Гц)
-    private static final long  EXTRA_MAX_MS = 1500;  // дальше не достраиваем
+    private static final long  EXTRA_MAX_MS = 1200;  // дальше не достраиваем
+    private static final double EXTRA_GAIN  = 0.75;  // демпфирование прогноза
+    private static final float  TURN_MAX    = 30f;   // град/с, ограничение угловой скорости
 
     // состояние для UI
     public static volatile boolean RUNNING = false;
@@ -70,8 +75,19 @@ public class BridgeService extends Service {
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
+    public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
     public static volatile int     INJECTED = 0;        // сколько подстановок сделано
     public static volatile String  LAST_FIX = "";
+
+    // ---- манёвры из HUR (NAVIGATION_UPDATE) ----
+    public static final String ACT_NAV = "com.andrerinas.headunitrevived.NAVIGATION_UPDATE";
+    public static volatile int    NAV_DIST = -1, NAV_TIME = -1, NAV_EVENT = -1;
+    public static volatile int    NAV_SIDE = -1, NAV_NUM = -1, NAV_ANGLE = -1;
+    public static volatile int    NAV_TOTAL_DIST = -1;
+    public static volatile long   NAV_TOTAL_TIME = -1;
+    public static volatile String NAV_ROAD = "", NAV_CUR_ROAD = "", NAV_ACTION = "", NAV_ETA = "";
+    public static volatile long   NAV_RX_MS = 0;
+    public static volatile int    NAV_COUNT = 0;
 
     private LocationManager mLm;
     private SharedPreferences mPrefs;
@@ -84,10 +100,38 @@ public class BridgeService extends Service {
     private DatagramSocket mSinkSock, mHelloSock;
     private Location mCarLoc;
     private long mCarLocRtMs = 0;
+    private float mTurnRate = 0f;   // град/с, оценка по двум последним фиксам
     private int mUpCnt = 0, mDownCnt = 0;
     private long mLastSendMs = 0;
     private Handler mH;
     private HandlerThread mHt;
+
+    /** Манёвры от HUR: поток пошаговой навигации из Android Auto. */
+    private final BroadcastReceiver mNavRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (i == null) return;
+            try {
+                NAV_DIST       = i.getIntExtra("distance_meters", -1);
+                NAV_TIME       = i.getIntExtra("time_seconds", -1);
+                NAV_EVENT      = i.getIntExtra("next_event_type", -1);
+                NAV_SIDE       = i.getIntExtra("turn_side", -1);
+                NAV_NUM        = i.getIntExtra("turn_number", -1);
+                NAV_ANGLE      = i.getIntExtra("turn_angle", -1);
+                NAV_TOTAL_DIST = i.getIntExtra("total_distance_meters", -1);
+                NAV_TOTAL_TIME = i.getLongExtra("total_time_seconds", -1);
+                NAV_ROAD       = str(i.getStringExtra("road"));
+                NAV_CUR_ROAD   = str(i.getStringExtra("current_road"));
+                NAV_ACTION     = str(i.getStringExtra("action_text"));
+                NAV_ETA        = str(i.getStringExtra("estimated_arrival"));
+                NAV_RX_MS      = SystemClock.elapsedRealtime();
+                NAV_COUNT++;
+                Log.i(TAG, "NAV: dist=" + NAV_DIST + " ev=" + NAV_EVENT + " side=" + NAV_SIDE
+                        + " ang=" + NAV_ANGLE + " road=" + NAV_ROAD + " act=" + NAV_ACTION);
+            } catch (Exception e) { Log.w(TAG, "nav rx: " + e); }
+        }
+    };
+
+    private static String str(String v) { return v == null ? "" : v; }
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -98,6 +142,7 @@ public class BridgeService extends Service {
         mHt = new HandlerThread("navtbox-engine"); mHt.start();
         mH = new Handler(mHt.getLooper());
         createChannel();
+        try { registerReceiver(mNavRx, new IntentFilter(ACT_NAV)); } catch (Exception e) { Log.w(TAG, "reg nav: " + e); }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -106,7 +151,8 @@ public class BridgeService extends Service {
         SINK_ON     = mPrefs.getBoolean(K_SINK, false);
         PEER        = mPrefs.getString(K_PEER, "");
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
-        SMOOTH      = mPrefs.getBoolean(K_SMOOTH, true);
+        SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
+        SMOOTH      = SMOOTH_LVL > 0;
         RUNNING = true;
         apply();
         return START_STICKY;
@@ -297,6 +343,20 @@ public class BridgeService extends Service {
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
             CAR_LAT = loc.getLatitude(); CAR_LON = loc.getLongitude();
+            long nowRt = SystemClock.elapsedRealtime();
+            if (mCarLoc != null && mCarLocRtMs > 0) {
+                float dtPrev = (nowRt - mCarLocRtMs) / 1000f;
+                boolean moving = loc.getSpeed() > 1f && mCarLoc.getSpeed() > 1f;
+                if (dtPrev > 0.2f && dtPrev < 3f && moving) {
+                    float db = loc.getBearing() - mCarLoc.getBearing();
+                    while (db > 180f) db -= 360f;
+                    while (db < -180f) db += 360f;
+                    float tr = db / dtPrev;
+                    if (tr >  TURN_MAX) tr =  TURN_MAX;
+                    if (tr < -TURN_MAX) tr = -TURN_MAX;
+                    mTurnRate = tr;
+                } else mTurnRate = 0f;
+            }
             mCarLoc = loc;
             mCarLocRtMs = SystemClock.elapsedRealtime();
             LAST_PKT_MS = mCarLocRtMs;
@@ -353,19 +413,44 @@ public class BridgeService extends Service {
         mH.postDelayed(this, EXTRA_MS);
     }};
 
+    /** Коэффициент прогноза по выбранному уровню сглаживания. */
+    private double gain() {
+        switch (SMOOTH_LVL) {
+            case 1:  return 0.55;   // мягкое
+            case 3:  return 0.90;   // полное
+            case 2:
+            default: return EXTRA_GAIN; // среднее (0.75)
+        }
+    }
+
+    public static String smoothName(int lvl) {
+        switch (lvl) {
+            case 0:  return "выкл";
+            case 1:  return "мягкое";
+            case 3:  return "полное";
+            default: return "среднее";
+        }
+    }
+
     private Location predict(Location base, double dtSec) {
+        double t = dtSec * gain();                           // демпфируем горизонт по уровню
         float spd = base.hasSpeed() ? base.getSpeed() : 0f;
         float brg = base.hasBearing() ? base.getBearing() : 0f;
-        double dist = (spd > 0.5f) ? spd * dtSec : 0.0;   // на месте не дёргаем точку
-        double rad = Math.toRadians(brg);
-        double dLat = (dist * Math.cos(rad)) / 111320.0;
+        double dist = (spd > 1f) ? spd * t : 0.0;            // на околонулевой скорости не двигаем
+        // модель постоянного поворота: идём по дуге, а не по касательной
+        double dHead = mTurnRate * t;                        // доворот за интервал, град
+        double headAvg = Math.toRadians(brg + dHead / 2.0);   // средний курс на участке
+        double dLat = (dist * Math.cos(headAvg)) / 111320.0;
         double cosLat = Math.cos(Math.toRadians(base.getLatitude()));
-        double dLon = (Math.abs(cosLat) < 1e-6) ? 0.0 : (dist * Math.sin(rad)) / (111320.0 * cosLat);
+        double dLon = (Math.abs(cosLat) < 1e-6) ? 0.0 : (dist * Math.sin(headAvg)) / (111320.0 * cosLat);
         Location p = new Location(LocationManager.GPS_PROVIDER);
         p.setLatitude(base.getLatitude() + dLat);
         p.setLongitude(base.getLongitude() + dLon);
         p.setAltitude(base.getAltitude());
-        p.setBearing(brg);
+        float nb = (float) (brg + dHead);
+        while (nb < 0f) nb += 360f;
+        while (nb >= 360f) nb -= 360f;
+        p.setBearing(nb);
         p.setSpeed(spd);
         p.setAccuracy((base.hasAccuracy() ? base.getAccuracy() : 5f) + (float) (dist * 0.1));
         p.setTime(System.currentTimeMillis());
@@ -443,6 +528,7 @@ public class BridgeService extends Service {
     }
 
     @Override public void onDestroy() {
+        try { unregisterReceiver(mNavRx); } catch (Exception ignore) {}
         stopAll();
         RUNNING = false;
         if (mHt != null) mHt.quitSafely();

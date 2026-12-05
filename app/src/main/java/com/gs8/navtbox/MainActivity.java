@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         sv.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v0.8)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v1.1)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -89,11 +89,12 @@ public class MainActivity extends Activity {
             BridgeService.TEST_OFFSET = on;
             apply(); toast(on ? "Сдвиг +1 км ВКЛ" : "Сдвиг выкл");
         }});
-        addBtn(root, "Сглаживание 5 Гц (экстраполяция): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_SMOOTH, true);
-            mPrefs.edit().putBoolean(BridgeService.K_SMOOTH, on).apply();
-            BridgeService.SMOOTH = on;
-            apply(); toast(on ? "Сглаживание ВКЛ (5 Гц)" : "Сглаживание выкл (1 Гц)");
+        addBtn(root, "Сглаживание: выкл / мягкое / среднее / полное", new View.OnClickListener() { public void onClick(View v) {
+            int lvl = (mPrefs.getInt(BridgeService.K_SMOOTH_LVL, 2) + 1) % 4;
+            mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, lvl).apply();
+            BridgeService.SMOOTH_LVL = lvl;
+            BridgeService.SMOOTH = lvl > 0;
+            apply(); toast("Сглаживание: " + BridgeService.smoothName(lvl));
         }});
         addBtn(root, "Настройки локации", new View.OnClickListener() { public void onClick(View v) {
             startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
@@ -173,10 +174,26 @@ public class MainActivity extends Activity {
               .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
               .append(", точн ").append(BridgeService.CAR_ACC < 0 ? "—" : (String.format(Locale.US, "%.1f", BridgeService.CAR_ACC) + " м"))
               .append(", спутн ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS)).append('\n');
-            sb.append("сглаживание: ").append(BridgeService.SMOOTH ? "вкл 5 Гц" : "выкл")
+            sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))
               .append(", подстановок ").append(BridgeService.INJECTED).append('\n');
             sb.append("машина: ").append(String.format(Locale.US, "%.5f, %.5f", BridgeService.CAR_LAT, BridgeService.CAR_LON)).append('\n');
         } else sb.append("выкл\n");
+        sb.append("-- МАНЁВРЫ из HUR --\n");
+        if (BridgeService.NAV_COUNT == 0) sb.append("пока не приходили\n");
+        else {
+            long nage = SystemClock.elapsedRealtime() - BridgeService.NAV_RX_MS;
+            sb.append("получено ").append(BridgeService.NAV_COUNT)
+              .append(", возраст ").append(nage).append(" мс\n");
+            sb.append("до манёвра ").append(BridgeService.NAV_DIST).append(" м / ")
+              .append(BridgeService.NAV_TIME).append(" с   тип ").append(BridgeService.NAV_EVENT)
+              .append("  сторона ").append(BridgeService.NAV_SIDE)
+              .append("  угол ").append(BridgeService.NAV_ANGLE).append('\n');
+            sb.append("манёвр: ").append(BridgeService.NAV_ACTION).append('\n');
+            sb.append("дорога: ").append(BridgeService.NAV_ROAD)
+              .append("  текущая: ").append(BridgeService.NAV_CUR_ROAD).append('\n');
+            sb.append("до финиша ").append(BridgeService.NAV_TOTAL_DIST).append(" м, ETA ")
+              .append(BridgeService.NAV_ETA).append('\n');
+        }
         if (!BridgeService.LAST_FIX.isEmpty()) sb.append("\nпоследний фикс: ").append(BridgeService.LAST_FIX);
         mStatus.setText(sb.toString());
     }
