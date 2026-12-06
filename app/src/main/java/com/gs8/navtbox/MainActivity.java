@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.8)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.9)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -190,6 +190,10 @@ public class MainActivity extends Activity {
         addBtn(root, "Проверить root / включить wifi-adb (бокс)", new View.OnClickListener() { public void onClick(View v) {
             RootAdb.checkAndEnable(MainActivity.this);
             toast("Проверяю root… смотри статус (подтверди su на боксе)"); render();
+        }});
+        addBtn(root, "Показать карту Yango (хост) — управляемая", new View.OnClickListener() { public void onClick(View v) {
+            if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
+            startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
         }});
         mStatus = new TextView(this);
         mStatus.setTypeface(Typeface.MONOSPACE);

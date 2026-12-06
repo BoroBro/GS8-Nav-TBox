@@ -51,6 +51,9 @@ public class YangoHost {
     public static volatile String  pkg = "";
     public static volatile NavParsers.NavManeuver lastManeuver;
     public static volatile long    lastManeuverMs = 0;
+    static volatile YangoHost sInstance;
+    public static volatile Surface displaySurface;
+    public static volatile int dispW, dispH, dispDpi;
 
     private Context ctx;
     private volatile ICarApp app;
@@ -63,6 +66,7 @@ public class YangoHost {
         if (started) { Dbg.log(TAG, "start: уже запущен, пропуск"); return; }
         ctx = c.getApplicationContext();
         pkg = navPkg;
+        sInstance = this;
         state = "бинд…"; lastErr = "";
         permHeld = ctx.checkSelfPermission(PERM_RENDERER) == PackageManager.PERMISSION_GRANTED;
         Dbg.log(TAG, "START pkg=" + navPkg + " TEMPLATE_RENDERER=" + (permHeld ? "ЕСТЬ" : "НЕТ!"));
@@ -104,6 +108,7 @@ public class YangoHost {
         Dbg.log(TAG, "STOP");
         try { if (conn != null && ctx != null) ctx.unbindService(conn); } catch (Throwable ignore) {}
         started = false; bound = false; handshakeOk = false; navStarted = false;
+        sInstance = null;
         state = "выкл"; app = null;
         try { if (mSurface != null) mSurface.release(); if (mSurfTex != null) mSurfTex.release(); } catch (Throwable ignore) {}
         mSurface = null; mSurfTex = null; mSurfaceCb = null;
@@ -188,24 +193,46 @@ public class YangoHost {
 
     private void provideSurface(ISurfaceCallback cb) {
         try {
-            int w = 1080, h = 600, dpi = 160;
-            if (mSurfTex == null) {
-                mSurfTex = new SurfaceTexture(0);
-                mSurfTex.setDefaultBufferSize(w, h);
-                mSurface = new Surface(mSurfTex);
+            Surface surf; int w, h, dpi;
+            if (displaySurface != null) {
+                surf = displaySurface;
+                w = dispW > 0 ? dispW : 1080; h = dispH > 0 ? dispH : 600; dpi = dispDpi > 0 ? dispDpi : 160;
+                Dbg.log(TAG, "поверхность: ВИДИМАЯ " + w + "x" + h + " dpi" + dpi);
+            } else {
+                if (mSurfTex == null) {
+                    mSurfTex = new SurfaceTexture(0);
+                    mSurfTex.setDefaultBufferSize(1080, 600);
+                    mSurface = new Surface(mSurfTex);
+                }
+                surf = mSurface; w = 1080; h = 600; dpi = 160;
+                Dbg.log(TAG, "поверхность: пустышка (карта не открыта)");
             }
-            SurfaceContainer sc = new SurfaceContainer(mSurface, w, h, dpi);
+            SurfaceContainer sc = new SurfaceContainer(surf, w, h, dpi);
             cb.onSurfaceAvailable(Bundleable.create(sc), noop("surfAvail"));
             Rect r = new Rect(0, 0, w, h);
             cb.onVisibleAreaChanged(r, noop("visArea"));
             cb.onStableAreaChanged(r, noop("stableArea"));
-            Dbg.log(TAG, "поверхность отдана " + w + "x" + h);
         } catch (Throwable t) { fail("provideSurface", t); }
     }
 
     private IOnDoneCallback noop(final String tag) {
         return new Done(tag) { @Override void ok(Bundleable b) {} };
     }
+
+    /** Активити карты зовёт при появлении/смене/уходе видимой поверхности. */
+    public static void updateDisplaySurface(Surface s, int w, int h, int dpi) {
+        displaySurface = s; dispW = w; dispH = h; dispDpi = dpi;
+        Dbg.log(TAG, "updateDisplaySurface " + (s != null) + " " + w + "x" + h);
+        YangoHost self = sInstance;
+        if (self != null && self.mSurfaceCb != null) self.provideSurface(self.mSurfaceCb);
+    }
+
+    // --- проброс касаний из активити карты в навигатор ---
+    private static ISurfaceCallback cb() { YangoHost self = sInstance; return self == null ? null : self.mSurfaceCb; }
+    public static void fwdClick(float x, float y) { ISurfaceCallback c = cb(); if (c != null) try { c.onClick(x, y); } catch (Throwable ignore) {} }
+    public static void fwdScroll(float dx, float dy) { ISurfaceCallback c = cb(); if (c != null) try { c.onScroll(dx, dy); } catch (Throwable ignore) {} }
+    public static void fwdFling(float vx, float vy) { ISurfaceCallback c = cb(); if (c != null) try { c.onFling(vx, vy); } catch (Throwable ignore) {} }
+    public static void fwdScale(float fx, float fy, float factor) { ISurfaceCallback c = cb(); if (c != null) try { c.onScale(fx, fy, factor); } catch (Throwable ignore) {} }
 
     /** Разбор Trip -> наш манёвр (тип стрелки, дистанция до манёвра и до цели). */
     private void parseTrip(Trip t) {
