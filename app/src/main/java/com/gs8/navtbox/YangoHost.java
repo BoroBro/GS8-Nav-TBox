@@ -10,7 +10,6 @@ import android.os.IBinder;
 import android.util.Log;
 
 import androidx.car.app.AppInfo;
-import androidx.car.app.CarAppApiLevels;
 import androidx.car.app.HandshakeInfo;
 import androidx.car.app.IAppHost;
 import androidx.car.app.ICarApp;
@@ -38,6 +37,7 @@ import androidx.car.app.serialization.Bundleable;
 public class YangoHost {
     public static final String TAG = "GS8YangoHost";
     public static final String ACTION = "androidx.car.app.CarAppService";
+    private static final int HOST_MAX_API = 6;  // макс. CarApp API level, который заявляем
 
     public static volatile String  state = "выкл";
     public static volatile boolean bound = false, handshakeOk = false, navStarted = false;
@@ -89,7 +89,7 @@ public class YangoHost {
         AppInfo info = (AppInfo) bl.get();
         int appMin = info.getMinCarAppApiLevel();
         int appLatest = info.getLatestCarAppApiLevel();
-        int ourLatest = CarAppApiLevels.getLatest();
+        int ourLatest = HOST_MAX_API;
         int level = Math.max(appMin, Math.min(appLatest, ourLatest));
         state = "AppInfo api " + appMin + ".." + appLatest + " (lib " + info.getLibraryDisplayVersion()
                 + "), берём " + level;
