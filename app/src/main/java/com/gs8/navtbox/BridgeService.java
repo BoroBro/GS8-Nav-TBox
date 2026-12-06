@@ -100,6 +100,7 @@ public class BridgeService extends Service {
     public static volatile int     BNAV_TX = 0, BNAV_RX_CNT = 0;   // счётчики манёвров моста
     public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
     public static volatile long    BNAV_MS = 0;        // когда ГУ принял манёвр (elapsedRealtime)
+    public static volatile String  HU_ADDR = "";       // адрес ГУ (для unicast манёвров)
 
     // действующий фикс на GPS_PROVIDER — то, что реально видят приложения бокса
     // (в режиме МАШИНА это подставленные данные ГУ, в режиме БОКС — свой приёмник)
@@ -142,6 +143,7 @@ public class BridgeService extends Service {
     private final List<String> mAddedProv = new ArrayList<>();
     private boolean mNavTickOn = false, mNavRxOn = false;
     private Thread mNavRxThread; private DatagramSocket mNavRxSock;
+    private volatile java.net.InetAddress mHuAddr;   // адрес ГУ, узнаём из входящих GPS-пакетов
     private HudOut mHudOut;
     private StockNavGuard mStockGuard;
     private Handler mH;
@@ -385,6 +387,8 @@ public class BridgeService extends Service {
                     try {
                         DatagramPacket pk = new DatagramPacket(buf, buf.length);
                         mSinkSock.receive(pk);
+                        java.net.InetAddress from = pk.getAddress();
+                        if (from != null) { mHuAddr = from; HU_ADDR = from.getHostAddress(); }
                         final String s = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
                         mH.post(new Runnable() { public void run() { onPacket(s); } });
                     } catch (java.net.SocketTimeoutException te) { /* ждём */ }
@@ -736,6 +740,13 @@ public class BridgeService extends Service {
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
+            // главный путь: напрямую на ГУ (его адрес знаем из входящих GPS-пакетов) —
+            // броадкаст бокс->ГУ не доходит, когда бокс сам раздаёт точку доступа
+            java.net.InetAddress hu = mHuAddr;
+            if (hu != null) {
+                try { s.send(new DatagramPacket(data, data.length, hu, PORT_NAV)); } catch (Exception ignore) {}
+            }
+            // запасные пути
             InetAddress b = broadcastAddr();
             if (b != null) s.send(new DatagramPacket(data, data.length, b, PORT_NAV));
             if (PEER != null && !PEER.isEmpty()) {
