@@ -73,9 +73,10 @@ public class BridgeService extends Service {
     private static final long  EXTRA_MAX_MS = 1200;  // дальше не достраиваем
     private static final double EXTRA_GAIN  = 0.75;  // демпфирование прогноза
     private static final float  TURN_MAX    = 30f;   // град/с, ограничение угловой скорости
-    private static final long  FIX_STALE_MS = 8000;  // нет своего фикса дольше -> пнуть GNSS
+    private static final long  FIX_STALE_MS = 15000; // был фикс и пропал дольше -> пнуть GNSS
     private static final long  WATCH_MS     = 4000;  // период watchdog
-    private static final long  KICK_GAP_MS  = 12000; // не пинать GNSS чаще
+    private static final long  KICK_GAP_MS  = 90000; // не пинать GNSS чаще
+    private static final long  COLD_KICK_MS  = 180000; // холодный старт без фикса: кик совсем редко
     private static final long  HEAL_MS       = 10000; // нет пакетов дольше -> пересоздать приёмник
     private static final long  REBIND_GAP_MS = 8000;  // не пересоздавать приёмник чаще
     private static final float STOP_DIST_M  = 2.0f;  // смещение между фиксами меньше -> стоим
@@ -149,6 +150,8 @@ public class BridgeService extends Service {
     private int mSeqIn = -1;                     // последний принятый seq
     private boolean mWatchOn = false;
     private long mLastRebindRt = 0;  // когда последний раз пересоздавали приёмник
+    private float mLastGoodSpd = -1f; private long mLastGoodSpdRt = 0;  // последняя достоверная скорость
+    private float mSpdEma = -1f;      // сглаживание скорости
     private final List<String> mAddedProv = new ArrayList<>();
     private boolean mNavTickOn = false, mNavRxOn = false;
     private Thread mNavRxThread; private DatagramSocket mNavRxSock;
@@ -267,6 +270,7 @@ public class BridgeService extends Service {
             mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, mLoc, mHt.getLooper());
             mLm.registerGnssStatusCallback(mGnss, mH);
             mGnssOn = true;
+            mLastKickRtMs = SystemClock.elapsedRealtime();   // холодному старту даём сойтись, не дёргаем
             if (!mWatchOn) { mWatchOn = true; mH.postDelayed(mGnssWatch, WATCH_MS); }
         } catch (Exception e) { Log.w(TAG, "gnss: " + e); }
     }
@@ -277,8 +281,16 @@ public class BridgeService extends Service {
         try {
             if (mGnssOn) {
                 long now = SystemClock.elapsedRealtime();
-                long age = (mLastOwnFixRtMs == 0) ? Long.MAX_VALUE : (now - mLastOwnFixRtMs);
-                if (age > FIX_STALE_MS && (now - mLastKickRtMs) > KICK_GAP_MS
+                boolean everFixed = mLastOwnFixRtMs != 0;
+                long sinceKick = now - mLastKickRtMs;
+                boolean doKick;
+                if (everFixed) {
+                    doKick = (now - mLastOwnFixRtMs) > FIX_STALE_MS && sinceKick > KICK_GAP_MS;
+                } else {
+                    // холодный старт: часто дёргать нельзя — сбивает сходимость; редкий кик на случай зависания
+                    doKick = sinceKick > COLD_KICK_MS;
+                }
+                if (doKick
                         && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
                            == PackageManager.PERMISSION_GRANTED) {
                     try { mLm.removeUpdates(mLoc); } catch (Exception ignore) {}
@@ -287,7 +299,7 @@ public class BridgeService extends Service {
                         mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, mLoc, mHt.getLooper());
                         mLm.registerGnssStatusCallback(mGnss, mH);
                         GNSS_KICKS++; mLastKickRtMs = now;
-                        Log.i(TAG, "watchdog: перезапуск GNSS (нет фикса " + age + " мс)");
+                        Log.i(TAG, "watchdog: перезапуск GNSS (everFixed=" + everFixed + ")");
                     } catch (Exception e) { Log.w(TAG, "watchdog rereg: " + e); }
                 }
             }
@@ -503,17 +515,31 @@ public class BridgeService extends Service {
                 } catch (Exception ignore) {}
             }
 
-            // --- скорость: стоп-детектор + «расклинивание» по смещению ---
-            float effSpd = rawSpd;
+            // --- скорость: надёжный вывод ---
+            // Многие ГУ отдают speed=0 даже на ходу; если GPS-скорости нет — считаем её
+            // по смещению позиции (vPos). Стоп-детектор — по скорости, а не по абсолютному
+            // смещению (иначе на частых пакетах ложно обнуляется на ходу).
             float dtPrev = (mCarLoc != null && mCarLocRtMs > 0) ? (nowRt - mCarLocRtMs) / 1000f : -1f;
             double disp = (mCarLoc != null)
                     ? distMeters(mCarLoc.getLatitude(), mCarLoc.getLongitude(), loc.getLatitude(), loc.getLongitude())
                     : -1.0;
-            if (dtPrev > 0.3f && dtPrev < 4f && disp >= 0) {
-                float vPos = (float) (disp / dtPrev);
-                if (disp < STOP_DIST_M && vPos < 0.8f) effSpd = 0f;        // реально стоим -> ноль сразу
-                else if (rawSpd < 0.5f && vPos > 1.5f) effSpd = vPos;      // GPS завис на 0, а едем
+            float vPos = (dtPrev > 0.2f && dtPrev < 5f && disp >= 0) ? (float) (disp / dtPrev) : -1f;
+            float effSpd;
+            if (rawSpd >= 0.8f) {
+                effSpd = rawSpd;                                  // GPS даёт вменяемую скорость
+            } else if (vPos >= 0f && vPos < 0.8f) {
+                effSpd = 0f;                                      // реально стоим/ползём -> ноль
+            } else if (vPos >= 0.8f) {
+                effSpd = vPos;                                    // GPS молчит, но едем -> по смещению
+            } else if (mLastGoodSpd >= 0 && (nowRt - mLastGoodSpdRt) < 3000) {
+                effSpd = mLastGoodSpd;                            // короткий провал данных -> держим прошлое
+            } else {
+                effSpd = Math.max(rawSpd, 0f);
             }
+            if (mSpdEma < 0f) mSpdEma = effSpd;
+            else mSpdEma = (effSpd <= 0f) ? effSpd : (0.5f * mSpdEma + 0.5f * effSpd); // сглаживание
+            effSpd = mSpdEma;
+            if (effSpd > 0.5f) { mLastGoodSpd = effSpd; mLastGoodSpdRt = nowRt; }
             CAR_SPD = effSpd;
             loc.setSpeed(effSpd);
 

@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.0)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.2)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -244,6 +244,16 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         boolean src  = mPrefs.getBoolean(BridgeService.K_SRC, false);
         boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
+        boolean hasMeter = HudOut.hasMeter(this);
+        String role;
+        if (src && !sink)      role = "ЭТО ГУ · ХОСТ (UDP-источник)";
+        else if (sink && !src) role = "ЭТО БОКС · ПРИЁМНИК";
+        else if (src && sink)  role = "ГУ+БОКС (оба режима на одном)";
+        else                   role = "РОЛЬ НЕ ОПРЕДЕЛЕНА (ничего не запущено)";
+        sb.append("==============================\n");
+        sb.append("  ").append(role).append('\n');
+        sb.append("  железо: ").append(hasMeter ? "ГУ (есть MeterController)" : "бокс (нет MeterController)").append('\n');
+        sb.append("==============================\n");
         sb.append("сервис: ").append(BridgeService.RUNNING ? "РАБОТАЕТ" : "остановлен")
           .append("   автозапуск: ").append((src || sink) ? "вкл" : "выкл").append('\n');
         if (Build.VERSION.SDK_INT >= 29) {
