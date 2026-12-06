@@ -45,6 +45,7 @@ public class BridgeService extends Service {
     public static final int PORT_DATA  = 50505;   // ГУ -> бокс (координаты)
     public static final int PORT_HELLO = 50506;   // бокс -> ГУ (анонс, чтобы найти друг друга)
     public static final int PORT_NAV   = 50507;   // бокс -> ГУ (манёвры для HUD)
+    public static final int PORT_DIAG  = 50508;   // диаг-журнал между боксом и ГУ
 
     public static final String PREFS    = "navtbox";
     public static final String K_SRC    = "src_on";
@@ -112,6 +113,9 @@ public class BridgeService extends Service {
     public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
     public static volatile long    BNAV_MS = 0;        // когда ГУ принял манёвр (elapsedRealtime)
     public static volatile String  HU_ADDR = "";       // адрес ГУ (для unicast манёвров)
+    public static volatile long    DIAG_RX_MS = 0;
+    public static volatile int     DIAG_RX_CNT = 0;
+    public static volatile String  DIAG_FILE = "";     // куда записан принятый журнал
 
     // действующий фикс на GPS_PROVIDER — то, что реально видят приложения бокса
     // (в режиме МАШИНА это подставленные данные ГУ, в режиме БОКС — свой приёмник)
@@ -156,6 +160,8 @@ public class BridgeService extends Service {
     private float mSpdEma = -1f;      // сглаживание скорости
     private final List<String> mAddedProv = new ArrayList<>();
     private boolean mNavTickOn = false, mNavRxOn = false;
+    private boolean mDiagOn = false; private Thread mDiagRxThread; private DatagramSocket mDiagRxSock;
+    private int mDiagTickN = 0;
     private Thread mNavRxThread; private DatagramSocket mNavRxSock;
     private volatile java.net.InetAddress mHuAddr;   // адрес ГУ, узнаём из входящих GPS-пакетов
     private HudOut mHudOut;
@@ -799,6 +805,7 @@ public class BridgeService extends Service {
 
     private void applyNav() {
         startNavRx();                               // слушаем манёвры (ГУ использует, бокс игнорит)
+        startDiagRx();                              // диаг-журнал от второго устройства
         HUD_OUT = mPrefs.getBoolean(K_HUD, false);
         if (HUD_OUT && mHudOut == null && HudOut.hasMeter(this)) {
             mHudOut = new HudOut();
@@ -856,6 +863,7 @@ public class BridgeService extends Service {
                 }
             }
         } catch (Exception ignore) {}
+        if ((++mDiagTickN & 1) == 0) sendDiag();     // каждые ~2с шлём свой журнал второму устройству
         if (mNavTickOn) mH.postDelayed(this, 1000);
     }};
 
@@ -877,6 +885,60 @@ public class BridgeService extends Service {
                 && other.tbt != NavParsers.TBT_UNKNOWN && otherMs != 0 && (now - otherMs) < 15000)
             chosen.tbt = other.tbt;
         return chosen;
+    }
+
+    // --- диаг-канал: шлём свой журнал второму устройству, принятое пишем в файл ---
+    private void sendDiag() {
+        try {
+            StringBuilder h = new StringBuilder();
+            h.append("=== DIAG ").append(new java.util.Date()).append(" ===\n");
+            h.append("роль: ").append(SRC_ON ? "ГУ-источник " : "").append(SINK_ON ? "бокс-приёмник " : "")
+             .append("meter=").append(HudOut.hasMeter(this) ? "да" : "нет").append('\n');
+            h.append("ХОСТ: ").append(YangoHost.state).append(" perm=").append(YangoHost.permHeld)
+             .append(" bound=").append(YangoHost.bound).append(" hs=").append(YangoHost.handshakeOk)
+             .append(" nav=").append(YangoHost.navStarted).append(" trips=").append(YangoHost.tripCount).append('\n');
+            if (!YangoHost.lastErr.isEmpty()) h.append("ХОСТ err: ").append(YangoHost.lastErr).append('\n');
+            h.append(Dbg.tail(120));
+            byte[] data = h.toString().getBytes("UTF-8");
+            DatagramSocket s = new DatagramSocket();
+            java.net.InetAddress hu = mHuAddr;
+            if (hu != null) { try { s.send(new DatagramPacket(data, data.length, hu, PORT_DIAG)); } catch (Exception ignore) {} }
+            if (PEER != null && !PEER.isEmpty()) { try { s.send(new DatagramPacket(data, data.length, InetAddress.getByName(PEER), PORT_DIAG)); } catch (Exception ignore) {} }
+            s.close();
+        } catch (Exception ignore) {}
+    }
+
+    private void startDiagRx() {
+        if (mDiagOn) return; mDiagOn = true;
+        mDiagRxThread = new Thread(new Runnable() { public void run() {
+            DatagramSocket sock = null;
+            try {
+                sock = openDatagram(PORT_DIAG); sock.setSoTimeout(2000); mDiagRxSock = sock;
+                byte[] buf = new byte[16384];
+                while (mDiagOn) {
+                    try {
+                        DatagramPacket pk = new DatagramPacket(buf, buf.length);
+                        sock.receive(pk);
+                        writeDiagFile(new String(pk.getData(), 0, pk.getLength(), "UTF-8"));
+                        DIAG_RX_CNT++; DIAG_RX_MS = SystemClock.elapsedRealtime();
+                    } catch (java.net.SocketTimeoutException te) { /* ждём */ }
+                    catch (Exception e) { /* кривой пакет */ }
+                }
+            } catch (Exception e) { Log.w(TAG, "diagrx: " + e); }
+            finally { if (sock != null) { try { sock.close(); } catch (Exception ignore) {} } }
+        }}, "navtbox-diagrx");
+        mDiagRxThread.start();
+    }
+
+    private void writeDiagFile(String s) {
+        try {
+            java.io.File dir = getExternalFilesDir(null);
+            if (dir == null) return;
+            java.io.File f = new java.io.File(dir, "remote-diag.txt");
+            java.io.FileWriter w = new java.io.FileWriter(f, false);
+            w.write(s); w.close();
+            DIAG_FILE = f.getAbsolutePath();
+        } catch (Exception ignore) {}
     }
 
     private void sendNav(NavParsers.NavManeuver m) {
@@ -950,6 +1012,7 @@ public class BridgeService extends Service {
     private void stopAll() {
         stopSink(); stopHelloRx(); stopGnss(); releaseLocks();
         mNavTickOn = false; stopNavRx();
+        mDiagOn = false; if (mDiagRxSock != null) { try { mDiagRxSock.close(); } catch (Exception ignore) {} }
         if (mHudOut != null) { try { mHudOut.clear(); } catch (Exception ignore) {} }
         if (mStockGuard != null) { try { mStockGuard.unbind(); } catch (Exception ignore) {} mStockGuard = null; }
         if (mTts != null) { try { mTts.shutdown(); } catch (Exception ignore) {} mTts = null; }

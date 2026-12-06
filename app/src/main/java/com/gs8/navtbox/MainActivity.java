@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.3)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.4)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -186,6 +186,10 @@ public class MainActivity extends Activity {
             mPrefs.edit().putBoolean(BridgeService.K_HOST, on).apply();
             BridgeService.HOST_ON = on;
             apply(); toast(on ? "Хост Yango включён" : "Хост выключен"); render();
+        }});
+        addBtn(root, "Проверить root / включить wifi-adb (бокс)", new View.OnClickListener() { public void onClick(View v) {
+            RootAdb.checkAndEnable(MainActivity.this);
+            toast("Проверяю root… смотри статус (подтверди su на боксе)"); render();
         }});
         mStatus = new TextView(this);
         mStatus.setTypeface(Typeface.MONOSPACE);
@@ -387,9 +391,17 @@ public class MainActivity extends Activity {
         sb.append("бинд: ").append(YangoHost.bound ? "да" : "нет")
           .append("   рукопожатие: ").append(YangoHost.handshakeOk ? "ок" : "нет")
           .append("   навигация: ").append(YangoHost.navStarted ? "идёт" : "нет").append('\n');
+        sb.append("TEMPLATE_RENDERER у нас: ").append(YangoHost.permHeld ? "есть" : "НЕТ").append('\n');
         sb.append("Trip получено: ").append(YangoHost.tripCount).append('\n');
         if (!YangoHost.lastErr.isEmpty()) sb.append("ошибка: ").append(YangoHost.lastErr).append('\n');
         sb.append("последний Trip:\n").append(YangoHost.lastTripText).append('\n');
+
+        sb.append("\n—— ДИАГ-КАНАЛ / ROOT ——\n");
+        sb.append("diag принято: ").append(BridgeService.DIAG_RX_CNT);
+        if (BridgeService.DIAG_RX_MS != 0) sb.append("  (").append((SystemClock.elapsedRealtime() - BridgeService.DIAG_RX_MS) / 1000).append(" c назад)");
+        sb.append('\n');
+        if (!BridgeService.DIAG_FILE.isEmpty()) sb.append("файл: ").append(BridgeService.DIAG_FILE).append('\n');
+        sb.append("root/adb:\n").append(RootAdb.status).append('\n');
 
         mStatus.setText(sb.toString());
     }
