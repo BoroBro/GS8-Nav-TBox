@@ -232,6 +232,7 @@ public class YangoHost {
             if (secs > 0) m.duration = (secs / 60) + " мин";
         }
         lastManeuver = m; lastManeuverMs = System.currentTimeMillis();
+        try { BridgeService b = BridgeService.INSTANCE; if (b != null) b.pushNavNow(); } catch (Throwable ignore) {}
     }
 
     private static int distMeters(Distance d) {

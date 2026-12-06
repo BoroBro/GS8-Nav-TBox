@@ -69,6 +69,7 @@ public class BridgeService extends Service {
     private static final float ACC_MAX     = 25f;
     private static final int   MIN_SATS    = 4;
     private static final long  EVAL_MS     = 1000;
+    private static final long  NAV_TICK_MS  = 500;   // период отрисовки HUD (экстраполяция)
     private static final int   UP_STREAK   = 2;
     private static final int   DOWN_STREAK = 3;
     private static final long  EXTRA_MS     = 200;   // шаг подстановки (5 Гц)
@@ -111,6 +112,8 @@ public class BridgeService extends Service {
     public static volatile boolean HOST_ON = false;   // хост Yango (Car App) на боксе
     public static volatile int     BNAV_TX = 0, BNAV_RX_CNT = 0;   // счётчики манёвров моста
     public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
+    public static volatile float   BNAV_SPD = 0f;     // скорость из пакета (экстраполяция)
+    public static volatile BridgeService INSTANCE;    // для событийного пуша манёвра из хоста
     public static volatile long    BNAV_MS = 0;        // когда ГУ принял манёвр (elapsedRealtime)
     public static volatile String  HU_ADDR = "";       // адрес ГУ (для unicast манёвров)
     public static volatile long    DIAG_RX_MS = 0;
@@ -204,6 +207,7 @@ public class BridgeService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        INSTANCE = this;
         mLm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         mPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         mHt = new HandlerThread("navtbox-engine"); mHt.start();
@@ -824,7 +828,7 @@ public class BridgeService extends Service {
         } else if (mYangoHost != null) {
             mYangoHost.stop(); mYangoHost = null;
         }
-        if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, 1000); }
+        if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, NAV_TICK_MS); }
     }
 
     private final Runnable mNavTick = new Runnable() { public void run() {
@@ -842,12 +846,18 @@ public class BridgeService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (now - BNAV_MS);
                 if (age < 4000) {
-                    mHudOut.showManeuver(BNAV_TBT, BNAV_DIST, BNAV_DEST);
-                    mLastTbt = BNAV_TBT; mLastDist = BNAV_DIST; mLastDest = BNAV_DEST;
+                    int d = BNAV_DIST, dest = BNAV_DEST;
+                    if (BNAV_SPD > 0.5f) {                      // экстраполяция дистанции между Trip
+                        int moved = Math.round(BNAV_SPD * (age / 1000f));
+                        if (d >= 0) d = Math.max(0, d - moved);
+                        if (dest >= 0) dest = Math.max(0, dest - moved);
+                    }
+                    mHudOut.showManeuver(BNAV_TBT, d, dest);
+                    mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
                     mFinishLatchUntil = 0;
-                    if (BNAV_TBT == NavParsers.TBT_DESTINATION || (BNAV_DIST >= 0 && BNAV_DIST <= 60))
+                    if (BNAV_TBT == NavParsers.TBT_DESTINATION || (d >= 0 && d <= 60))
                         mFinishLatchUntil = now + FINISH_HOLD_S * 1000L;
-                    if (TTS_ON && mTts != null) mTts.announce(BNAV_TBT, BNAV_DIST);
+                    if (TTS_ON && mTts != null) mTts.announce(BNAV_TBT, d);
                 } else {
                     boolean arrived = (mLastTbt == NavParsers.TBT_DESTINATION)
                             || (mLastDist >= 0 && mLastDist <= 80);
@@ -863,8 +873,8 @@ public class BridgeService extends Service {
                 }
             }
         } catch (Exception ignore) {}
-        if ((++mDiagTickN & 1) == 0) sendDiag();     // каждые ~2с шлём свой журнал второму устройству
-        if (mNavTickOn) mH.postDelayed(this, 1000);
+        if (++mDiagTickN % 4 == 0) sendDiag();        // каждые ~2с шлём свой журнал второму устройству
+        if (mNavTickOn) mH.postDelayed(this, NAV_TICK_MS);
     }};
 
     /** Свежайший манёвр из двух источников на боксе: уведомление (фон) + экран (перед. план). */
@@ -945,11 +955,22 @@ public class BridgeService extends Service {
         } catch (Exception ignore) {}
     }
 
+    /** Событийный пуш манёвра на ГУ: хост зовёт сразу по приходу Trip. */
+    public void pushNavNow() {
+        try {
+            if (mH == null) return;
+            mH.post(new Runnable() { public void run() {
+                NavParsers.NavManeuver m = freshestManeuver();
+                if (SINK_ON && m != null && m.navigating) sendNav(m);
+            }});
+        } catch (Exception ignore) {}
+    }
+
     private void sendNav(NavParsers.NavManeuver m) {
         try {
             int dest = NavParsers.parseDistance(m.remaining);
-            String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d",
-                    m.tbt, m.distMeters, dest, m.navigating ? 1 : 0);
+            String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d,%.1f",
+                    m.tbt, m.distMeters, dest, m.navigating ? 1 : 0, CAR_SPD > 0 ? CAR_SPD : 0f);
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
@@ -993,6 +1014,7 @@ public class BridgeService extends Service {
                                 BNAV_TBT  = Integer.parseInt(f[1]);
                                 BNAV_DIST = Integer.parseInt(f[2]);
                                 BNAV_DEST = Integer.parseInt(f[3]);
+                                BNAV_SPD  = (f.length > 5) ? Float.parseFloat(f[5]) : 0f;
                                 BNAV_MS   = SystemClock.elapsedRealtime();
                                 BNAV_RX_CNT++;
                             } else {
@@ -1025,6 +1047,7 @@ public class BridgeService extends Service {
     }
 
     @Override public void onDestroy() {
+        INSTANCE = null;
         try { unregisterReceiver(mNavRx); } catch (Exception ignore) {}
         mWatchOn = false;
         if (mOverlay != null) mOverlay.hide();
