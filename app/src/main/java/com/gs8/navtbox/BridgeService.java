@@ -76,6 +76,8 @@ public class BridgeService extends Service {
     private static final long  FIX_STALE_MS = 8000;  // нет своего фикса дольше -> пнуть GNSS
     private static final long  WATCH_MS     = 4000;  // период watchdog
     private static final long  KICK_GAP_MS  = 12000; // не пинать GNSS чаще
+    private static final long  HEAL_MS       = 10000; // нет пакетов дольше -> пересоздать приёмник
+    private static final long  REBIND_GAP_MS = 8000;  // не пересоздавать приёмник чаще
     private static final float STOP_DIST_M  = 2.0f;  // смещение между фиксами меньше -> стоим
     private static final int   SAT_MARGIN   = 3;     // BEST: на сколько у бокса должно быть больше
 
@@ -85,6 +87,7 @@ public class BridgeService extends Service {
     public static volatile boolean MOCK_ACTIVE = false, MOCK_DENIED = false;
     public static volatile String  MOCK_ERR = "", REASON = "—", PEER = "";
     public static volatile int     SRC_SENT = 0, SINK_RECV = 0;
+    public static volatile int     SINK_REBINDS = 0;  // пересозданий приёмника (самолечение)
     public static volatile int     CAR_SATS = -1, OWN_VIEW = 0, OWN_USED = 0;
     public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
     public static volatile float   CAR_SPD = -1f;   // скорость из пакета ГУ, м/с
@@ -145,6 +148,7 @@ public class BridgeService extends Service {
     private int mSeqOut = 0;                     // счётчик исходящих пакетов
     private int mSeqIn = -1;                     // последний принятый seq
     private boolean mWatchOn = false;
+    private long mLastRebindRt = 0;  // когда последний раз пересоздавали приёмник
     private final List<String> mAddedProv = new ArrayList<>();
     private boolean mNavTickOn = false, mNavRxOn = false;
     private Thread mNavRxThread; private DatagramSocket mNavRxSock;
@@ -333,7 +337,7 @@ public class BridgeService extends Service {
         mHelloRun = true;
         mHelloRxThread = new Thread(new Runnable() { public void run() {
             try {
-                mHelloSock = new DatagramSocket(PORT_HELLO);
+                mHelloSock = openDatagram(PORT_HELLO);
                 mHelloSock.setSoTimeout(2000);
                 byte[] buf = new byte[64];
                 while (mHelloRun) {
@@ -384,27 +388,69 @@ public class BridgeService extends Service {
     private void stopHelloTx() { /* поток сам выйдет по mSinkRun */ }
 
     // ---------------------------------------------------------------- приёмник-арбитр
+    /** DatagramSocket с SO_REUSEADDR — чтобы пересоздание/тумблер не падали на «порт занят». */
+    private DatagramSocket openDatagram(int port) throws Exception {
+        DatagramSocket s = new DatagramSocket(null);
+        s.setReuseAddress(true);
+        s.bind(new java.net.InetSocketAddress(port));
+        return s;
+    }
+
+    /** Немедленно переанонсировать себя ГУ (broadcast + unicast по известному адресу). */
+    private void sendHelloBurst() {
+        try {
+            byte[] d = "NAVTBOX-HELLO".getBytes("UTF-8");
+            DatagramSocket s = new DatagramSocket();
+            s.setBroadcast(true);
+            InetAddress b = broadcastAddr();
+            if (b != null) { try { s.send(new DatagramPacket(d, d.length, b, PORT_HELLO)); } catch (Exception ignore) {} }
+            java.net.InetAddress hu = mHuAddr;
+            if (hu != null) { try { s.send(new DatagramPacket(d, d.length, hu, PORT_HELLO)); } catch (Exception ignore) {} }
+            s.close();
+        } catch (Exception ignore) {}
+    }
+
     private void startSink() {
         if (mSinkRun) return;
         mSinkRun = true;
         mUpCnt = 0; mDownCnt = 0; MOCK_ACTIVE = false; mProviderAdded = false; REASON = "старт (PASS)";
         mSinkThread = new Thread(new Runnable() { public void run() {
-            try {
-                mSinkSock = new DatagramSocket(PORT_DATA);
-                mSinkSock.setSoTimeout(2000);
-                byte[] buf = new byte[256];
-                while (mSinkRun) {
-                    try {
-                        DatagramPacket pk = new DatagramPacket(buf, buf.length);
-                        mSinkSock.receive(pk);
-                        java.net.InetAddress from = pk.getAddress();
-                        if (from != null) { mHuAddr = from; HU_ADDR = from.getHostAddress(); }
-                        final String s = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
-                        mH.post(new Runnable() { public void run() { onPacket(s); } });
-                    } catch (java.net.SocketTimeoutException te) { /* ждём */ }
+            // внешний цикл = самовосстановление: при ошибке сокета или долгой тишине
+            // пересоздаём приёмный сокет, а не умираем до перезапуска бокса.
+            while (mSinkRun) {
+                DatagramSocket sock = null;
+                try {
+                    sock = openDatagram(PORT_DATA);
+                    sock.setSoTimeout(2000);
+                    mSinkSock = sock;
+                    sendHelloBurst();                       // сразу переанонсируем себя ГУ
+                    byte[] buf = new byte[256];
+                    while (mSinkRun) {
+                        try {
+                            DatagramPacket pk = new DatagramPacket(buf, buf.length);
+                            sock.receive(pk);
+                            java.net.InetAddress from = pk.getAddress();
+                            if (from != null) { mHuAddr = from; HU_ADDR = from.getHostAddress(); }
+                            final String s = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
+                            mH.post(new Runnable() { public void run() { onPacket(s); } });
+                        } catch (java.net.SocketTimeoutException te) {
+                            // связь была и пропала дольше HEAL_MS -> пересоздать приёмник
+                            long now = SystemClock.elapsedRealtime();
+                            long age = (LAST_PKT_MS == 0) ? -1 : (now - LAST_PKT_MS);
+                            if (age > HEAL_MS && (now - mLastRebindRt) > REBIND_GAP_MS) {
+                                mLastRebindRt = now; SINK_REBINDS++;
+                                REASON = "связь пропала -> пересоздаю приём (" + SINK_REBINDS + ")";
+                                break;                      // во внешний цикл -> rebind
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    if (mSinkRun) Log.w(TAG, "sink: " + e);
+                } finally {
+                    if (sock != null) { try { sock.close(); } catch (Exception ignore) {} }
                 }
-            } catch (Exception e) { Log.w(TAG, "sink: " + e); REASON = "ошибка сокета: " + e; }
-            finally { if (mSinkSock != null) { try { mSinkSock.close(); } catch (Exception ignore) {} } }
+                if (mSinkRun) { try { Thread.sleep(500); } catch (InterruptedException ie) { return; } }
+            }
         }}, "navtbox-sink");
         mSinkThread.start();
         mH.postDelayed(mEval, EVAL_MS);
@@ -815,7 +861,7 @@ public class BridgeService extends Service {
         mNavRxThread = new Thread(new Runnable() { public void run() {
             DatagramSocket sock = null;
             try {
-                sock = new DatagramSocket(PORT_NAV);
+                sock = openDatagram(PORT_NAV);
                 sock.setSoTimeout(2000);
                 mNavRxSock = sock;
                 byte[] buf = new byte[256];

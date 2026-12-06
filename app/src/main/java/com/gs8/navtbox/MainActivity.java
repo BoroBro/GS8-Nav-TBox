@@ -259,7 +259,8 @@ public class MainActivity extends Activity {
           .append(", C/N0 ").append(String.format(Locale.US, "%.0f", BridgeService.OWN_CN0)).append('\n');
         sb.append("арбитр: ").append(mPrefs.getString(BridgeService.K_ARB_MODE, "HU"))
           .append("   GNSS-перезапусков: ").append(BridgeService.GNSS_KICKS)
-          .append("   потерь пакетов: ").append(BridgeService.PKT_LOSS).append('\n');
+          .append("   потерь пакетов: ").append(BridgeService.PKT_LOSS)
+          .append("   пересоздан приём: ").append(BridgeService.SINK_REBINDS).append('\n');
         sb.append("спутники: ГУ(фикс) ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS))
           .append(" / бокс(фикс) ").append(BridgeService.OWN_USED)
           .append(" (видно ").append(BridgeService.OWN_VIEW).append(")\n");
