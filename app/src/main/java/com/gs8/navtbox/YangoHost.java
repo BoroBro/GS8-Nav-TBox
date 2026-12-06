@@ -22,6 +22,15 @@ import androidx.car.app.ISurfaceCallback;
 import androidx.car.app.SurfaceContainer;
 import androidx.car.app.navigation.INavigationHost;
 import androidx.car.app.serialization.Bundleable;
+import androidx.car.app.model.CarText;
+import androidx.car.app.model.Distance;
+import androidx.car.app.navigation.model.Maneuver;
+import androidx.car.app.navigation.model.Step;
+import androidx.car.app.navigation.model.TravelEstimate;
+import androidx.car.app.navigation.model.Trip;
+
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Хост androidx.car.app для Yango (ФАЗА 1: рукопожатие + лог Trip) с ПОДРОБНОЙ диагностикой.
@@ -40,6 +49,8 @@ public class YangoHost {
     public static volatile String  lastTripText = "(ещё не приходило)";
     public static volatile String  lastErr = "";
     public static volatile String  pkg = "";
+    public static volatile NavParsers.NavManeuver lastManeuver;
+    public static volatile long    lastManeuverMs = 0;
 
     private Context ctx;
     private volatile ICarApp app;
@@ -165,9 +176,13 @@ public class YangoHost {
         @Override public void navigationEnded() { navStarted = false; state = "навигация завершена"; Dbg.log(TAG, "navigationEnded"); }
         @Override public void updateTrip(Bundleable trip) {
             tripCount++;
-            try { lastTripText = String.valueOf(trip.get()); }
-            catch (Throwable e) { lastTripText = "разбор Trip: " + e; }
-            Dbg.log(TAG, "updateTrip #" + tripCount + ": " + (lastTripText.length() > 200 ? lastTripText.substring(0, 200) + "…" : lastTripText));
+            try {
+                Object o = trip.get();
+                if (o instanceof Trip) parseTrip((Trip) o);
+                lastTripText = String.valueOf(o);
+            } catch (Throwable e) { lastTripText = "разбор Trip: " + e; }
+            if (tripCount <= 3 || tripCount % 20 == 0)
+                Dbg.log(TAG, "updateTrip #" + tripCount + ": " + (lastTripText.length() > 200 ? lastTripText.substring(0, 200) + "…" : lastTripText));
         }
     };
 
@@ -190,6 +205,45 @@ public class YangoHost {
 
     private IOnDoneCallback noop(final String tag) {
         return new Done(tag) { @Override void ok(Bundleable b) {} };
+    }
+
+    /** Разбор Trip -> наш манёвр (тип стрелки, дистанция до манёвра и до цели). */
+    private void parseTrip(Trip t) {
+        NavParsers.NavManeuver m = new NavParsers.NavManeuver();
+        m.navigating = true; m.sourcePkg = pkg; m.profile = "CARAPP";
+        List<Step> steps = t.getSteps();
+        if (steps != null && !steps.isEmpty() && steps.get(0) != null) {
+            Step s0 = steps.get(0);
+            Maneuver mv = s0.getManeuver();
+            if (mv != null) m.tbt = NavParsers.carAppTypeToTbt(mv.getType());
+            CarText cue = s0.getCue();
+            if (cue != null) m.maneuverText = cue.toString();
+        }
+        List<TravelEstimate> se = t.getStepTravelEstimates();
+        if (se != null && !se.isEmpty() && se.get(0) != null)
+            m.distMeters = distMeters(se.get(0).getRemainingDistance());
+        List<TravelEstimate> de = t.getDestinationTravelEstimates();
+        if (de != null && !de.isEmpty() && de.get(0) != null) {
+            int dm = distMeters(de.get(0).getRemainingDistance());
+            if (dm >= 0) m.remaining = (dm >= 1000)
+                    ? String.format(Locale.US, "%.1f", dm / 1000.0).replace('.', ',') + " км"
+                    : dm + " м";
+            long secs = de.get(0).getRemainingTimeSeconds();
+            if (secs > 0) m.duration = (secs / 60) + " мин";
+        }
+        lastManeuver = m; lastManeuverMs = System.currentTimeMillis();
+    }
+
+    private static int distMeters(Distance d) {
+        if (d == null) return -1;
+        double v = d.getDisplayDistance();
+        switch (d.getDisplayUnit()) {
+            case Distance.UNIT_KILOMETERS: case Distance.UNIT_KILOMETERS_P1: return (int) Math.round(v * 1000);
+            case Distance.UNIT_MILES: case Distance.UNIT_MILES_P1: return (int) Math.round(v * 1609.34);
+            case Distance.UNIT_FEET: return (int) Math.round(v * 0.3048);
+            case Distance.UNIT_YARDS: return (int) Math.round(v * 0.9144);
+            default: return (int) Math.round(v);
+        }
     }
 
     private void fail(String where, Throwable t) {

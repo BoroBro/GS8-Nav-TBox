@@ -225,6 +225,27 @@ public final class NavParsers {
 
     // -------- озвучка: код манёвра -> фраза по-русски --------
 
+    /** Код типа манёвра androidx.car.app Maneuver -> наш код иконки TBT (MeterController). */
+    public static int carAppTypeToTbt(int type) {
+        switch (type) {
+            case 1: case 2: case 36: return TBT_AHEAD;                 // depart/name-change/straight
+            case 3: case 5: case 13: case 21: case 25: case 27: return TBT_SOFT_LEFT;
+            case 4: case 6: case 14: case 22: case 26: case 28: return TBT_SOFT_RIGHT;
+            case 7: case 15: case 23: return TBT_LEFT;
+            case 8: case 16: case 24: return TBT_RIGHT;
+            case 9: case 17: return TBT_SHARP_LEFT;
+            case 10: case 18: return TBT_SHARP_RIGHT;
+            case 11: case 19: return TBT_BACK_LEFT;                    // u-turn left
+            case 12: case 20: return TBT_BACK_RIGHT;                   // u-turn right
+            case 29: return TBT_AHEAD;                                 // merge unspecified
+            case 32: case 33: case 34: case 35: case 43: case 45: return TBT_ENTER_RROUND; // кольцо
+            case 44: case 46: return TBT_AHEAD;                        // выезд с кольца
+            case 37: case 38: case 47: case 48: case 49: case 50: return TBT_AHEAD; // паром
+            case 39: case 40: case 41: case 42: return TBT_DESTINATION; // прибытие
+            default: return TBT_AHEAD;
+        }
+    }
+
     public static String tbtToPhraseRu(int tbt) {
         switch (tbt) {
             case TBT_AHEAD: return "прямо";

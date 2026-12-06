@@ -876,6 +876,10 @@ public class BridgeService extends Service {
         long accMs = NavAccessibilityReader.lastMs;
         boolean ntfOk = ntf != null && ntf.navigating && ntfMs != 0 && (now - ntfMs) < 6000;
         boolean accOk = acc != null && acc.navigating && accMs != 0 && (now - accMs) < 6000;
+        NavParsers.NavManeuver hst = YangoHost.lastManeuver;
+        long hstMs = YangoHost.lastManeuverMs;
+        boolean hstOk = hst != null && hst.navigating && hstMs != 0 && (now - hstMs) < 6000;
+        if (hstOk) return hst;                      // хост Car App — самый надёжный источник
         if (!ntfOk && !accOk) return null;
         NavParsers.NavManeuver chosen, other; long otherMs;
         if (accOk && (!ntfOk || accMs >= ntfMs)) { chosen = acc; other = ntf; otherMs = ntfMs; }
