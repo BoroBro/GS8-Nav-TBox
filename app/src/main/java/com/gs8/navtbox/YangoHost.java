@@ -16,6 +16,8 @@ import androidx.car.app.ICarApp;
 import androidx.car.app.ICarHost;
 import androidx.car.app.IOnDoneCallback;
 import androidx.car.app.ISurfaceCallback;
+import androidx.car.app.hardware.ICarHardwareHost;
+import androidx.car.app.hardware.ICarHardwareResult;
 import androidx.car.app.navigation.INavigationHost;
 import androidx.car.app.serialization.Bundleable;
 
@@ -129,7 +131,10 @@ public class YangoHost {
         @Override public IBinder getHost(String type) {
             Dbg.log(TAG, "getHost(" + type + ")");
             if ("navigation".equals(type)) return mNavHost;
-            return mAppHost;
+            if ("hardware".equals(type)) return mHwHost;
+            if ("app".equals(type)) return mAppHost;
+            Dbg.log(TAG, "getHost: неизвестный тип " + type + " -> null");
+            return null;
         }
         @Override public void finish() { state = "навигатор: finish()"; Dbg.log(TAG, "ICarHost.finish()"); }
         @Override public void startCarApp(Intent i) { Dbg.log(TAG, "startCarApp " + i); }
@@ -143,6 +148,12 @@ public class YangoHost {
         @Override public void showAlert(Bundleable alert) {}
         @Override public void dismissAlert(int id) {}
         @Override public Bundleable openMicrophone(Bundleable req) { return null; }
+    };
+
+    private final ICarHardwareHost.Stub mHwHost = new ICarHardwareHost.Stub() {
+        @Override public void getCarHardwareResult(int type, Bundleable params, ICarHardwareResult cb) { Dbg.log(TAG, "hw get type=" + type); }
+        @Override public void subscribeCarHardwareResult(int type, Bundleable params, ICarHardwareResult cb) { Dbg.log(TAG, "hw sub type=" + type); }
+        @Override public void unsubscribeCarHardwareResult(int type, Bundleable params) { Dbg.log(TAG, "hw unsub type=" + type); }
     };
 
     private final INavigationHost.Stub mNavHost = new INavigationHost.Stub() {
