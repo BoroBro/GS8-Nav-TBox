@@ -8,8 +8,8 @@ android {
         applicationId "com.gs8.navtbox"
         minSdk 28
         targetSdk 34
-        versionCode 22
-        versionName "2.2"
+        versionCode 23
+        versionName "2.3"
     }
 
     signingConfigs {
@@ -36,4 +36,8 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
+}
+
+dependencies {
+    implementation 'androidx.car.app:app:1.4.0'
 }

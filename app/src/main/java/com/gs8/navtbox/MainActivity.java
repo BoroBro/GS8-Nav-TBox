@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.2)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.3)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -181,6 +181,12 @@ public class MainActivity extends Activity {
             catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
         }});
 
+        addBtn(root, "Хост Yango (Car App) на боксе: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_HOST, false);
+            mPrefs.edit().putBoolean(BridgeService.K_HOST, on).apply();
+            BridgeService.HOST_ON = on;
+            apply(); toast(on ? "Хост Yango включён" : "Хост выключен"); render();
+        }});
         mStatus = new TextView(this);
         mStatus.setTypeface(Typeface.MONOSPACE);
         mStatus.setTextColor(Color.parseColor("#00E676"));
@@ -373,6 +379,17 @@ public class MainActivity extends Activity {
         sb.append("озвучка: ").append(mPrefs.getBoolean(BridgeService.K_TTS, false) ? "ВКЛ" : "выкл")
           .append("   TTS: ").append(TtsAnnouncer.status).append('\n');
         sb.append("удержание финиша: ").append(mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7)).append(" с\n");
+
+        sb.append("\n—— ХОСТ YANGO (Car App, бокс) ——\n");
+        sb.append("режим: ").append(mPrefs.getBoolean(BridgeService.K_HOST, false) ? "ВКЛ" : "выкл")
+          .append("   пакет: ").append(YangoHost.pkg.isEmpty() ? "—" : YangoHost.pkg).append('\n');
+        sb.append("состояние: ").append(YangoHost.state).append('\n');
+        sb.append("бинд: ").append(YangoHost.bound ? "да" : "нет")
+          .append("   рукопожатие: ").append(YangoHost.handshakeOk ? "ок" : "нет")
+          .append("   навигация: ").append(YangoHost.navStarted ? "идёт" : "нет").append('\n');
+        sb.append("Trip получено: ").append(YangoHost.tripCount).append('\n');
+        if (!YangoHost.lastErr.isEmpty()) sb.append("ошибка: ").append(YangoHost.lastErr).append('\n');
+        sb.append("последний Trip:\n").append(YangoHost.lastTripText).append('\n');
 
         mStatus.setText(sb.toString());
     }

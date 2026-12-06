@@ -61,6 +61,7 @@ public class BridgeService extends Service {
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
+    public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -106,6 +107,7 @@ public class BridgeService extends Service {
     public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
     public static volatile boolean TTS_ON = false;     // озвучивать манёвры (сторона ГУ)
     public static volatile int     FINISH_HOLD_S = 7;  // держать «финиш» на HUD столько секунд
+    public static volatile boolean HOST_ON = false;   // хост Yango (Car App) на боксе
     public static volatile int     BNAV_TX = 0, BNAV_RX_CNT = 0;   // счётчики манёвров моста
     public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
     public static volatile long    BNAV_MS = 0;        // когда ГУ принял манёвр (elapsedRealtime)
@@ -158,6 +160,7 @@ public class BridgeService extends Service {
     private volatile java.net.InetAddress mHuAddr;   // адрес ГУ, узнаём из входящих GPS-пакетов
     private HudOut mHudOut;
     private TtsAnnouncer mTts;
+    private YangoHost mYangoHost;
     private long mFinishLatchUntil = 0;
     private int  mLastTbt = 0, mLastDist = -1, mLastDest = -1;
     private StockNavGuard mStockGuard;
@@ -215,6 +218,7 @@ public class BridgeService extends Service {
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
+        HOST_ON       = mPrefs.getBoolean(K_HOST, false);
         RUNNING = true;
         apply();
         return START_STICKY;
@@ -782,6 +786,17 @@ public class BridgeService extends Service {
 
     // Манёвры: бокс (SINK) читает уведомление и шлёт на ГУ; ГУ (где есть MeterController)
     // принимает и рисует на HUD через MapBus. Разбор уведомления — NavNotificationListener.
+    private static final String[] NAV_PKGS = {
+        "com.yango.maps.android", "ru.yandex.yandexnavi", "ru.yandex.yandexmaps"
+    };
+    /** Первый установленный навигатор из известных (для хоста Car App). null — нет. */
+    private String installedNavPackage() {
+        for (String p : NAV_PKGS) {
+            try { getPackageManager().getPackageInfo(p, 0); return p; } catch (Exception ignore) {}
+        }
+        return null;
+    }
+
     private void applyNav() {
         startNavRx();                               // слушаем манёвры (ГУ использует, бокс игнорит)
         HUD_OUT = mPrefs.getBoolean(K_HUD, false);
@@ -792,6 +807,15 @@ public class BridgeService extends Service {
         if (mTts == null && HudOut.hasMeter(this)) {   // ГУ: TTS для статуса и озвучки
             mTts = new TtsAnnouncer();
             mTts.init(getApplicationContext());
+        }
+        // хост Yango (Car App) — на боксе, где установлен навигатор
+        if (HOST_ON) {
+            if (mYangoHost == null) {
+                String np = installedNavPackage();
+                if (np != null) { mYangoHost = new YangoHost(); mYangoHost.start(this, np); }
+            }
+        } else if (mYangoHost != null) {
+            mYangoHost.stop(); mYangoHost = null;
         }
         if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, 1000); }
     }
@@ -929,6 +953,7 @@ public class BridgeService extends Service {
         if (mHudOut != null) { try { mHudOut.clear(); } catch (Exception ignore) {} }
         if (mStockGuard != null) { try { mStockGuard.unbind(); } catch (Exception ignore) {} mStockGuard = null; }
         if (mTts != null) { try { mTts.shutdown(); } catch (Exception ignore) {} mTts = null; }
+        if (mYangoHost != null) { try { mYangoHost.stop(); } catch (Exception ignore) {} mYangoHost = null; }
         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
     }
 

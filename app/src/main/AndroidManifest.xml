@@ -36,6 +36,13 @@
     <uses-permission android:name="com.andrerinas.headunitrevived.permission.NAVIGATION_UPDATE" />
     <uses-permission android:name="com.andrerinas.openheadunit.permission.NAVIGATION_UPDATE" />
 
+    <!-- Хост Car App: валидатор Yango пускает хост с этим разрешением. На обычном Android
+         имя никем не занято — объявляем сами и получаем (как трюк с HUR выше). -->
+    <permission
+        android:name="android.car.permission.TEMPLATE_RENDERER"
+        android:protectionLevel="normal" />
+    <uses-permission android:name="android.car.permission.TEMPLATE_RENDERER" />
+
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <!-- видимость TTS-движков на Android 11+ для TextToSpeech.getEngines()/speak -->
@@ -43,6 +50,12 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <intent>
+            <action android:name="androidx.car.app.CarAppService" />
+        </intent>
+        <package android:name="com.yango.maps.android" />
+        <package android:name="ru.yandex.yandexnavi" />
+        <package android:name="ru.yandex.yandexmaps" />
     </queries>
 
     <application
