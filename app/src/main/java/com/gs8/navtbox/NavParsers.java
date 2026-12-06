@@ -167,6 +167,85 @@ public final class NavParsers {
         return TBT_UNKNOWN;
     }
 
+    // -------- общий признак навигатора по пакету (слушатель + accessibility) --------
+
+    public static boolean isNavPackage(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.toLowerCase(java.util.Locale.ROOT);
+        return p.contains("yango") || p.contains("yandex")
+                || p.contains("navi") || p.contains("maps")
+                || p.contains("2gis") || p.contains("dublgis") || p.contains("gis")
+                || p.contains("navitel") || p.contains("sygic");
+    }
+
+    // -------- манёвр из карточки на экране (accessibility): тексты + contentDescription --------
+    // наименьшая дистанция — до ближайшего манёвра, наибольшая — остаток до цели;
+    // tbt — по всем строкам (вкл. contentDescription стрелки, если навигатор его задаёт).
+
+    public static NavManeuver fromScreen(java.util.List<String> texts, java.util.List<String> descs,
+                                         String pkg, Profile forced) {
+        Profile p = (forced == null || forced == Profile.AUTO) ? autoProfile(pkg) : forced;
+        NavManeuver m = new NavManeuver();
+        m.sourcePkg = pkg;
+        m.profile = p.name() + "/scr";
+        java.util.List<String> all = new java.util.ArrayList<>();
+        if (texts != null) all.addAll(texts);
+        if (descs != null) all.addAll(descs);
+        int min = -1, max = -1;
+        for (String s : all) {
+            int d = parseDistance(s);
+            if (d < 0) continue;
+            if (min < 0 || d < min) min = d;
+            if (d > max) max = d;
+        }
+        m.distMeters = min;
+        if (max > 0 && max != min) m.remaining = max >= 1000
+                ? String.format(java.util.Locale.US, "%.1f", max / 1000.0).replace('.', ',') + " км"
+                : max + " м";
+        StringBuilder join = new StringBuilder();
+        for (String s : all) join.append(s).append(' ');
+        m.tbt = maneuverToTbt(join.toString());
+        m.maneuverText = pickManeuverText(all);
+        m.eta = findTime(all);
+        m.navigating = (m.distMeters >= 0) || (m.tbt != TBT_UNKNOWN);
+        m.hasIcon = false;
+        return m;
+    }
+
+    private static String pickManeuverText(java.util.List<String> all) {
+        for (String s : all) if (maneuverToTbt(s) != TBT_UNKNOWN) return s;
+        return "";
+    }
+
+    private static String findTime(java.util.List<String> all) {
+        java.util.regex.Pattern pt = java.util.regex.Pattern.compile("\\b([01]?[0-9]|2[0-3]):[0-5][0-9]\\b");
+        for (String s : all) { java.util.regex.Matcher mm = pt.matcher(s); if (mm.find()) return mm.group(); }
+        return "";
+    }
+
+    // -------- озвучка: код манёвра -> фраза по-русски --------
+
+    public static String tbtToPhraseRu(int tbt) {
+        switch (tbt) {
+            case TBT_AHEAD: return "прямо";
+            case TBT_RIGHT: return "направо";
+            case TBT_LEFT: return "налево";
+            case TBT_SOFT_RIGHT: return "плавно направо";
+            case TBT_SOFT_LEFT: return "плавно налево";
+            case TBT_SHARP_RIGHT: return "резко направо";
+            case TBT_SHARP_LEFT: return "резко налево";
+            case TBT_BACK_RIGHT:
+            case TBT_BACK_LEFT: return "разворот";
+            case TBT_RROUND_RIGHT:
+            case TBT_RROUND_AHEAD:
+            case TBT_RROUND_LEFT:
+            case TBT_ENTER_RROUND:
+            case TBT_ENTER_LROUND: return "на кольцо";
+            case TBT_DESTINATION: return "вы прибыли";
+            default: return "";
+        }
+    }
+
     private static boolean has(String s, String... keys) {
         for (String k : keys) if (s.contains(k)) return true;
         return false;

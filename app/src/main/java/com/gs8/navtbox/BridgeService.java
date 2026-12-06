@@ -59,6 +59,8 @@ public class BridgeService extends Service {
     public static final String K_NAV_PROFILE = "nav_profile";  // AUTO/YANDEX/GENERIC
     public static final String K_ARB_MODE = "arb_mode";        // HU/BEST
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
+    public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
+    public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -86,6 +88,7 @@ public class BridgeService extends Service {
     public static volatile int     CAR_SATS = -1, OWN_VIEW = 0, OWN_USED = 0;
     public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
     public static volatile float   CAR_SPD = -1f;   // скорость из пакета ГУ, м/с
+    public static volatile float   RAW_SPD = -1f;   // сырая скорость из пакета ГУ (до модели), м/с
     public static volatile double  CAR_LAT = 0, CAR_LON = 0;
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
@@ -97,6 +100,8 @@ public class BridgeService extends Service {
     public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
     public static volatile String  ARB_MODE = "HU";    // режим арбитра
     public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
+    public static volatile boolean TTS_ON = false;     // озвучивать манёвры (сторона ГУ)
+    public static volatile int     FINISH_HOLD_S = 7;  // держать «финиш» на HUD столько секунд
     public static volatile int     BNAV_TX = 0, BNAV_RX_CNT = 0;   // счётчики манёвров моста
     public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
     public static volatile long    BNAV_MS = 0;        // когда ГУ принял манёвр (elapsedRealtime)
@@ -145,6 +150,9 @@ public class BridgeService extends Service {
     private Thread mNavRxThread; private DatagramSocket mNavRxSock;
     private volatile java.net.InetAddress mHuAddr;   // адрес ГУ, узнаём из входящих GPS-пакетов
     private HudOut mHudOut;
+    private TtsAnnouncer mTts;
+    private long mFinishLatchUntil = 0;
+    private int  mLastTbt = 0, mLastDist = -1, mLastDest = -1;
     private StockNavGuard mStockGuard;
     private Handler mH;
     private HandlerThread mHt;
@@ -198,6 +206,8 @@ public class BridgeService extends Service {
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
+        TTS_ON        = mPrefs.getBoolean(K_TTS, false);
+        FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         RUNNING = true;
         apply();
         return START_STICKY;
@@ -431,6 +441,7 @@ public class BridgeService extends Service {
             loc.setAltitude(Double.parseDouble(f[4]));
             loc.setBearing(Float.parseFloat(f[5]));
             float rawSpd = Float.parseFloat(f[6]);
+            RAW_SPD = rawSpd;
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
@@ -706,31 +717,71 @@ public class BridgeService extends Service {
             mHudOut = new HudOut();
             mHudOut.init(this);
         }
+        if (mTts == null && HudOut.hasMeter(this)) {   // ГУ: TTS для статуса и озвучки
+            mTts = new TtsAnnouncer();
+            mTts.init(getApplicationContext());
+        }
         if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, 1000); }
     }
 
     private final Runnable mNavTick = new Runnable() { public void run() {
         try {
-            // БОКС: есть свежий разобранный манёвр -> шлём на ГУ
-            NavParsers.NavManeuver m = NavNotificationListener.last;
-            if (SINK_ON && m != null && m.navigating) {
-                long age = NavNotificationListener.lastMs == 0 ? Long.MAX_VALUE
-                        : (System.currentTimeMillis() - NavNotificationListener.lastMs);
-                if (age < 6000) sendNav(m);
-            }
-            // ГУ: получили манёвр -> рисуем или гасим
+            // БОКС: свежайший манёвр из любого источника (уведомление/экран) -> на ГУ
+            NavParsers.NavManeuver m = freshestManeuver();
+            if (SINK_ON && m != null && m.navigating) sendNav(m);
+
+            // ГУ: рисуем / держим финиш / гасим
             if (HUD_OUT && mHudOut != null) {
                 // подавляем штатное ведение, чтобы «Карта» не конфликтовала за приборку
                 if (mStockGuard == null) { mStockGuard = new StockNavGuard(); mStockGuard.bind(BridgeService.this); }
                 if (mStockGuard.isRunning()) mStockGuard.stop(BridgeService.this);
 
-                long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (SystemClock.elapsedRealtime() - BNAV_MS);
-                if (age < 4000) mHudOut.showManeuver(BNAV_TBT, BNAV_DIST, BNAV_DEST);
-                else mHudOut.clear();
+                long now = SystemClock.elapsedRealtime();
+                long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (now - BNAV_MS);
+                if (age < 4000) {
+                    mHudOut.showManeuver(BNAV_TBT, BNAV_DIST, BNAV_DEST);
+                    mLastTbt = BNAV_TBT; mLastDist = BNAV_DIST; mLastDest = BNAV_DEST;
+                    mFinishLatchUntil = 0;
+                    if (BNAV_TBT == NavParsers.TBT_DESTINATION || (BNAV_DIST >= 0 && BNAV_DIST <= 60))
+                        mFinishLatchUntil = now + FINISH_HOLD_S * 1000L;
+                    if (TTS_ON && mTts != null) mTts.announce(BNAV_TBT, BNAV_DIST);
+                } else {
+                    boolean arrived = (mLastTbt == NavParsers.TBT_DESTINATION)
+                            || (mLastDist >= 0 && mLastDist <= 80);
+                    if (arrived && mFinishLatchUntil == 0 && (mLastTbt != 0 || mLastDist >= 0))
+                        mFinishLatchUntil = now + FINISH_HOLD_S * 1000L;
+                    if (mFinishLatchUntil > now) {
+                        mHudOut.showManeuver(NavParsers.TBT_DESTINATION, 0, mLastDest);
+                        if (TTS_ON && mTts != null) mTts.announce(NavParsers.TBT_DESTINATION, 0);
+                    } else {
+                        mHudOut.clear();
+                        mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
+                    }
+                }
             }
         } catch (Exception ignore) {}
         if (mNavTickOn) mH.postDelayed(this, 1000);
     }};
+
+    /** Свежайший манёвр из двух источников на боксе: уведомление (фон) + экран (перед. план). */
+    private NavParsers.NavManeuver freshestManeuver() {
+        long now = System.currentTimeMillis();
+        NavParsers.NavManeuver ntf = NavNotificationListener.last;
+        long ntfMs = NavNotificationListener.lastMs;
+        NavParsers.NavManeuver acc = NavAccessibilityReader.last;
+        long accMs = NavAccessibilityReader.lastMs;
+        boolean ntfOk = ntf != null && ntf.navigating && ntfMs != 0 && (now - ntfMs) < 6000;
+        boolean accOk = acc != null && acc.navigating && accMs != 0 && (now - accMs) < 6000;
+        if (!ntfOk && !accOk) return null;
+        NavParsers.NavManeuver chosen, other; long otherMs;
+        if (accOk && (!ntfOk || accMs >= ntfMs)) { chosen = acc; other = ntf; otherMs = ntfMs; }
+        else { chosen = ntf; other = acc; otherMs = accMs; }
+        // экранная карточка часто без стрелки (направление — иконка): одолжим свежий tbt
+        if (chosen.tbt == NavParsers.TBT_UNKNOWN && other != null
+                && other.tbt != NavParsers.TBT_UNKNOWN && otherMs != 0 && (now - otherMs) < 15000)
+            chosen.tbt = other.tbt;
+        return chosen;
+    }
 
     private void sendNav(NavParsers.NavManeuver m) {
         try {
@@ -805,6 +856,8 @@ public class BridgeService extends Service {
         mNavTickOn = false; stopNavRx();
         if (mHudOut != null) { try { mHudOut.clear(); } catch (Exception ignore) {} }
         if (mStockGuard != null) { try { mStockGuard.unbind(); } catch (Exception ignore) {} mStockGuard = null; }
+        if (mTts != null) { try { mTts.shutdown(); } catch (Exception ignore) {} mTts = null; }
+        mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
     }
 
     @Override public void onDestroy() {

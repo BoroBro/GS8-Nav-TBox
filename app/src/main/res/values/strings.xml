@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acc_desc">Reads the navigator maneuver card from the screen when the notification is unavailable (navigator in foreground). Read-only, for HUD/cluster hints.</string>
+</resources>

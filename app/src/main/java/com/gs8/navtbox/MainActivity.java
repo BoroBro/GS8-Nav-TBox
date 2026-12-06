@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v1.9)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.0)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -161,6 +161,26 @@ public class MainActivity extends Activity {
             render();
         }});
 
+        addBtn(root, "Озвучка манёвров (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_TTS, false);
+            mPrefs.edit().putBoolean(BridgeService.K_TTS, on).apply();
+            BridgeService.TTS_ON = on;
+            apply(); toast(on ? "Озвучка включена" : "Озвучка выключена"); render();
+        }});
+        addBtn(root, "Удержание финиша на HUD: 0/3/5/7/10/15 с", new View.OnClickListener() { public void onClick(View v) {
+            int[] opt = {0,3,5,7,10,15};
+            int cur = mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7);
+            int idx = 0; for (int i = 0; i < opt.length; i++) if (opt[i] == cur) { idx = i; break; }
+            int nxt = opt[(idx + 1) % opt.length];
+            mPrefs.edit().putInt(BridgeService.K_FINISH_HOLD_S, nxt).apply();
+            BridgeService.FINISH_HOLD_S = nxt;
+            apply(); toast("Удержание финиша: " + nxt + " с"); render();
+        }});
+        addBtn(root, "Чтение с экрана (accessibility): открыть настройку", new View.OnClickListener() { public void onClick(View v) {
+            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+            catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
+        }});
+
         mStatus = new TextView(this);
         mStatus.setTypeface(Typeface.MONOSPACE);
         mStatus.setTextColor(Color.parseColor("#00E676"));
@@ -243,6 +263,10 @@ public class MainActivity extends Activity {
         sb.append("спутники: ГУ(фикс) ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS))
           .append(" / бокс(фикс) ").append(BridgeService.OWN_USED)
           .append(" (видно ").append(BridgeService.OWN_VIEW).append(")\n");
+        sb.append("скорость: ГУ(raw) ").append(fmtSpd(BridgeService.RAW_SPD))
+          .append("  эфф ").append(fmtSpd(BridgeService.CAR_SPD))
+          .append("  свой ").append(fmtSpd(BridgeService.EFF_SPD))
+          .append("  режим ").append(BridgeService.MOCK_ACTIVE ? "МАШИНА" : "БОКС").append('\n');
         sb.append("-- ИСТОЧНИК --\n");
         sb.append(src ? "ВКЛ" : "выкл")
           .append("  послано ").append(BridgeService.SRC_SENT)
@@ -317,7 +341,33 @@ public class MainActivity extends Activity {
             sb.append("-- сырой дамп --\n").append(NavNotificationListener.lastRawDump).append('\n');
         }
 
+        sb.append("\n—— МАНЁВРЫ С ЭКРАНА (accessibility, бокс) ——\n");
+        sb.append("сервис: ").append(NavAccessibilityReader.connected ? "подключён ✓" : "выкл (вкл. в спец.возможностях)")
+          .append("   событий: ").append(NavAccessibilityReader.count).append('\n');
+        NavParsers.NavManeuver am = NavAccessibilityReader.last;
+        if (am != null) {
+            long aage = NavAccessibilityReader.lastMs == 0 ? -1
+                    : (System.currentTimeMillis() - NavAccessibilityReader.lastMs) / 1000;
+            sb.append("пакет: ").append(NavAccessibilityReader.lastPackage)
+              .append("   узлов: ").append(NavAccessibilityReader.lastNodes)
+              .append("   возраст: ").append(aage < 0 ? "—" : (aage + " c")).append('\n');
+            sb.append("манёвр: ").append(am.toString()).append('\n');
+            sb.append("-- дерево узлов (канвас/вьюхи) --\n")
+              .append(NavAccessibilityReader.lastTreeDump).append('\n');
+        } else {
+            sb.append("карточка ещё не прочитана\n");
+        }
+
+        sb.append("\n—— ОЗВУЧКА / ФИНИШ ——\n");
+        sb.append("озвучка: ").append(mPrefs.getBoolean(BridgeService.K_TTS, false) ? "ВКЛ" : "выкл")
+          .append("   TTS: ").append(TtsAnnouncer.status).append('\n');
+        sb.append("удержание финиша: ").append(mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7)).append(" с\n");
+
         mStatus.setText(sb.toString());
+    }
+
+    private static String fmtSpd(float v) {
+        return v < 0 ? "—" : String.format(Locale.US, "%.0f км/ч", v * 3.6f);
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }

@@ -38,6 +38,13 @@
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
+    <!-- видимость TTS-движков на Android 11+ для TextToSpeech.getEngines()/speak -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:label="GS8 Nav TBox"
@@ -68,6 +75,19 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <service
+            android:name=".NavAccessibilityReader"
+            android:label="GS8 Nav TBox — чтение манёвров с экрана"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/nav_accessibility_config" />
         </service>
 
         <receiver
