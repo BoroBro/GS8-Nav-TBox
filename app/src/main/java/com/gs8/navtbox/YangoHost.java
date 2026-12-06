@@ -8,6 +8,9 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.location.Location;
 import android.os.IBinder;
+import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
+import android.view.Surface;
 
 import androidx.car.app.AppInfo;
 import androidx.car.app.HandshakeInfo;
@@ -16,6 +19,7 @@ import androidx.car.app.ICarApp;
 import androidx.car.app.ICarHost;
 import androidx.car.app.IOnDoneCallback;
 import androidx.car.app.ISurfaceCallback;
+import androidx.car.app.SurfaceContainer;
 import androidx.car.app.navigation.INavigationHost;
 import androidx.car.app.serialization.Bundleable;
 
@@ -41,6 +45,8 @@ public class YangoHost {
     private volatile ICarApp app;
     private ServiceConnection conn;
     private boolean started = false;
+    private volatile ISurfaceCallback mSurfaceCb;
+    private Surface mSurface; private SurfaceTexture mSurfTex;
 
     public synchronized void start(Context c, String navPkg) {
         if (started) { Dbg.log(TAG, "start: уже запущен, пропуск"); return; }
@@ -88,6 +94,8 @@ public class YangoHost {
         try { if (conn != null && ctx != null) ctx.unbindService(conn); } catch (Throwable ignore) {}
         started = false; bound = false; handshakeOk = false; navStarted = false;
         state = "выкл"; app = null;
+        try { if (mSurface != null) mSurface.release(); if (mSurfTex != null) mSurfTex.release(); } catch (Throwable ignore) {}
+        mSurface = null; mSurfTex = null; mSurfaceCb = null;
     }
 
     private void onAppInfo(Bundleable bl) throws Exception {
@@ -141,7 +149,11 @@ public class YangoHost {
     private final IAppHost.Stub mAppHost = new IAppHost.Stub() {
         @Override public void invalidate() { Dbg.log(TAG, "IAppHost.invalidate()"); }
         @Override public void showToast(CharSequence text, int duration) { Dbg.log(TAG, "toast: " + text); }
-        @Override public void setSurfaceCallback(ISurfaceCallback cb) { Dbg.log(TAG, "setSurfaceCallback(" + (cb != null) + ")"); }
+        @Override public void setSurfaceCallback(ISurfaceCallback cb) {
+            Dbg.log(TAG, "setSurfaceCallback(" + (cb != null) + ")");
+            mSurfaceCb = cb;
+            if (cb != null) provideSurface(cb);
+        }
         @Override public void sendLocation(Location l) {}
         @Override public void showAlert(Bundleable alert) {}
         @Override public void dismissAlert(int id) {}
@@ -158,6 +170,27 @@ public class YangoHost {
             Dbg.log(TAG, "updateTrip #" + tripCount + ": " + (lastTripText.length() > 200 ? lastTripText.substring(0, 200) + "…" : lastTripText));
         }
     };
+
+    private void provideSurface(ISurfaceCallback cb) {
+        try {
+            int w = 1080, h = 600, dpi = 160;
+            if (mSurfTex == null) {
+                mSurfTex = new SurfaceTexture(0);
+                mSurfTex.setDefaultBufferSize(w, h);
+                mSurface = new Surface(mSurfTex);
+            }
+            SurfaceContainer sc = new SurfaceContainer(mSurface, w, h, dpi);
+            cb.onSurfaceAvailable(Bundleable.create(sc), noop("surfAvail"));
+            Rect r = new Rect(0, 0, w, h);
+            cb.onVisibleAreaChanged(r, noop("visArea"));
+            cb.onStableAreaChanged(r, noop("stableArea"));
+            Dbg.log(TAG, "поверхность отдана " + w + "x" + h);
+        } catch (Throwable t) { fail("provideSurface", t); }
+    }
+
+    private IOnDoneCallback noop(final String tag) {
+        return new Done(tag) { @Override void ok(Bundleable b) {} };
+    }
 
     private void fail(String where, Throwable t) {
         Throwable c = t.getCause() != null ? t.getCause() : t;
