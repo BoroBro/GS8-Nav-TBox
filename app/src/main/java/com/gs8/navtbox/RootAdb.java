@@ -31,15 +31,15 @@ public final class RootAdb {
                 String ips = wlanIps();
                 sb.append("IP устройства: ").append(ips).append('\n');
 
-                String id = run(new String[]{"su", "-c", "id"}, 8000);
+                String id = sh(new String[]{"su", "-c", "id"}, 8000);
                 boolean root = id != null && id.contains("uid=0");
                 sb.append("root (su): ").append(root ? "ЕСТЬ" : "нет").append('\n');
 
                 if (root) {
-                    String r = run(new String[]{"su", "-c",
+                    String r = sh(new String[]{"su", "-c",
                         "setprop service.adb.tcp.port 5555; setprop persist.adb.tcp.port 5555; stop adbd; start adbd; echo OK"}, 10000);
                     sb.append("включение wifi-adb: ").append(r == null ? "ошибка" : r.trim()).append('\n');
-                    String port = run(new String[]{"getprop", "service.adb.tcp.port"}, 4000);
+                    String port = sh(new String[]{"getprop", "service.adb.tcp.port"}, 4000);
                     sb.append("adb tcp port: ").append(port == null ? "?" : port.trim()).append('\n');
                     sb.append("→ подключайся: adb connect <IP>:5555, затем «Разрешить» на экране").append('\n');
                 } else {
@@ -55,7 +55,7 @@ public final class RootAdb {
         }}, "navtbox-rootadb").start();
     }
 
-    private static String run(String[] cmd, long timeoutMs) {
+    private static String sh(String[] cmd, long timeoutMs) {
         Process p = null;
         try {
             p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
