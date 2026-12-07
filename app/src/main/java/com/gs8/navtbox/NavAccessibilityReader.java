@@ -7,6 +7,15 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Display;
+import java.io.ByteArrayOutputStream;
+import java.util.concurrent.Executor;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +43,16 @@ public class NavAccessibilityReader extends AccessibilityService {
     public static volatile int    lastNodes = 0;
     public static volatile String lastTreeDump = "(карточка ещё не прочитана)";
 
+    // ——— сбор кадров экрана (диагностика скриншот-пути) ———
+    public static volatile int    capOk = 0, capErr = 0;
+    public static volatile String capLast = "—";
+    public static volatile long   capLastMs = 0;
+    private HandlerThread mCapHt;
+    private Handler mCapH;
+    private int mCapSeq = 0;
+    private volatile boolean mCapBusy = false;
+    private static final long CAP_INTERVAL_MS = 1200;
+
     private SharedPreferences prefs;
     private long lastProc = 0;
 
@@ -52,11 +71,17 @@ public class NavAccessibilityReader extends AccessibilityService {
             setServiceInfo(info);
         } catch (Throwable t) { Log.w(TAG, "setServiceInfo: " + t); }
         Log.i(TAG, "accessibility подключён");
+        startCapture();
     }
 
     @Override public void onInterrupt() {}
 
-    @Override public void onDestroy() { connected = false; super.onDestroy(); }
+    @Override public void onDestroy() {
+        connected = false;
+        if (mCapH != null) mCapH.removeCallbacksAndMessages(null);
+        if (mCapHt != null) { mCapHt.quitSafely(); mCapHt = null; }
+        super.onDestroy();
+    }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e == null) return;
@@ -124,6 +149,72 @@ public class NavAccessibilityReader extends AccessibilityService {
             try { c = n.getChild(i); } catch (Throwable ignore) {}
             if (c != null) collect(c, texts, descs, dump, depth + 1, budget);
         }
+    }
+
+    // ===== захват экрана: раз в ~1.2с снимаем кадр и шлём на ГУ (только диагностика) =====
+    private void startCapture() {
+        if (mCapHt != null) return;
+        mCapHt = new HandlerThread("gs8-screencap");
+        mCapHt.start();
+        mCapH = new Handler(mCapHt.getLooper());
+        mCapH.postDelayed(mCapTick, 1500);
+    }
+
+    private final Runnable mCapTick = new Runnable() { public void run() {
+        try { tickCapture(); } catch (Throwable t) { capErr++; capLast = "tick: " + t; }
+        if (mCapH != null) mCapH.postDelayed(this, CAP_INTERVAL_MS);
+    }};
+
+    private void tickCapture() {
+        if (!BridgeService.SCAP_ON) return;
+        if (Build.VERSION.SDK_INT < 30) { capLast = "нужен Android 11+"; return; }
+        if (mCapBusy) return;
+        mCapBusy = true;
+        final Executor ex = new Executor() { public void execute(Runnable r) { if (mCapH != null) mCapH.post(r); } };
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, ex, new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult res) {
+                    try { handleShot(res); } catch (Throwable t) { capErr++; capLast = "shot: " + t; }
+                    finally { mCapBusy = false; }
+                }
+                @Override public void onFailure(int err) {
+                    mCapBusy = false;
+                    if (err == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) return;
+                    capErr++; capLast = "fail=" + err;
+                }
+            });
+        } catch (Throwable t) { mCapBusy = false; capErr++; capLast = "call: " + t; }
+    }
+
+    private void handleShot(ScreenshotResult res) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        HardwareBuffer hb = null; Bitmap hw = null, sw = null, small = null;
+        try {
+            hb = res.getHardwareBuffer();
+            ColorSpace cs = res.getColorSpace();
+            hw = Bitmap.wrapHardwareBuffer(hb, cs);
+            if (hw == null) { capErr++; capLast = "wrap=null"; return; }
+            sw = hw.copy(Bitmap.Config.ARGB_8888, false);
+        } finally {
+            if (hw != null) hw.recycle();
+            if (hb != null) try { hb.close(); } catch (Throwable ignore) {}
+        }
+        if (sw == null) { capErr++; capLast = "copy=null"; return; }
+        int w = sw.getWidth(), h = sw.getHeight();
+        if (w <= 0 || h <= 0) { sw.recycle(); return; }
+        int tw = 960;
+        int th = (int) ((long) h * tw / w);
+        small = Bitmap.createScaledBitmap(sw, tw, th, true);
+        sw.recycle();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        small.compress(Bitmap.CompressFormat.JPEG, 70, bos);
+        small.recycle();
+        byte[] jpg = bos.toByteArray();
+        int seq = ++mCapSeq;
+        BridgeService bs = BridgeService.INSTANCE;
+        if (bs != null) bs.sendFrame(jpg, seq, tw, th);
+        capOk++; capLastMs = System.currentTimeMillis();
+        capLast = "кадр #" + seq + " " + tw + "x" + th + " " + (jpg.length / 1024) + "КБ";
     }
 
     private String leaf(String id) {

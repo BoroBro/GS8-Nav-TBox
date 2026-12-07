@@ -46,6 +46,7 @@ public class BridgeService extends Service {
     public static final int PORT_HELLO = 50506;   // бокс -> ГУ (анонс, чтобы найти друг друга)
     public static final int PORT_NAV   = 50507;   // бокс -> ГУ (манёвры для HUD)
     public static final int PORT_DIAG  = 50508;   // диаг-журнал между боксом и ГУ
+    public static final int PORT_FRAME = 50509;   // бокс -> ГУ: кадры экрана (диагностика скриншот-пути), TCP
 
     public static final String PREFS    = "navtbox";
     public static final String K_SRC    = "src_on";
@@ -63,6 +64,7 @@ public class BridgeService extends Service {
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
+    public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -119,6 +121,11 @@ public class BridgeService extends Service {
     public static volatile long    DIAG_RX_MS = 0;
     public static volatile int     DIAG_RX_CNT = 0;
     public static volatile String  DIAG_FILE = "";     // куда записан принятый журнал
+    public static volatile boolean SCAP_ON = false;    // сбор кадров экрана (бокс)
+    public static volatile int     FRAMES_SENT = 0;    // кадров отправлено (бокс)
+    public static volatile int     FRAMES_RECV = 0;    // кадров принято (ГУ)
+    public static volatile String  SCAP_ERR = "";      // последняя ошибка кадрового канала
+    public static volatile String  FRAMES_DIR = "";    // куда ГУ пишет кадры
 
     // действующий фикс на GPS_PROVIDER — то, что реально видят приложения бокса
     // (в режиме МАШИНА это подставленные данные ГУ, в режиме БОКС — свой приёмник)
@@ -167,6 +174,10 @@ public class BridgeService extends Service {
     private int mDiagTickN = 0;
     private Thread mNavRxThread; private DatagramSocket mNavRxSock;
     private volatile java.net.InetAddress mHuAddr;   // адрес ГУ, узнаём из входящих GPS-пакетов
+    private volatile boolean mFrameOn = false;
+    private Thread mFrameThread;
+    private java.net.ServerSocket mFrameSrv;
+    private java.util.concurrent.ExecutorService mFrameTx;
     private HudOut mHudOut;
     private TtsAnnouncer mTts;
     private YangoHost mYangoHost;
@@ -229,6 +240,7 @@ public class BridgeService extends Service {
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = mPrefs.getBoolean(K_HOST, false);
+        SCAP_ON       = mPrefs.getBoolean(K_SCAP, false);
         RUNNING = true;
         apply();
         return START_STICKY;
@@ -810,6 +822,7 @@ public class BridgeService extends Service {
     private void applyNav() {
         startNavRx();                               // слушаем манёвры (ГУ использует, бокс игнорит)
         startDiagRx();                              // диаг-журнал от второго устройства
+        startFrameRx();                             // приём кадров экрана (ГУ пишет в files/frames)
         HUD_OUT = mPrefs.getBoolean(K_HUD, false);
         if (HUD_OUT && mHudOut == null && HudOut.hasMeter(this)) {
             mHudOut = new HudOut();
@@ -902,6 +915,68 @@ public class BridgeService extends Service {
     }
 
     // --- диаг-канал: шлём свой журнал второму устройству, принятое пишем в файл ---
+    /** Бокс: отправить кадр экрана на ГУ по TCP (магия JPEG, seq, w, h, len, байты). */
+    public void sendFrame(final byte[] jpg, final int seq, final int w, final int h) {
+        final java.net.InetAddress hu = mHuAddr;
+        if (hu == null || jpg == null) return;
+        if (mFrameTx == null) mFrameTx = java.util.concurrent.Executors.newSingleThreadExecutor();
+        mFrameTx.execute(new Runnable() { public void run() {
+            java.net.Socket sk = null;
+            try {
+                sk = new java.net.Socket();
+                sk.connect(new java.net.InetSocketAddress(hu, PORT_FRAME), 2000);
+                java.io.DataOutputStream out = new java.io.DataOutputStream(
+                        new java.io.BufferedOutputStream(sk.getOutputStream()));
+                out.writeInt(0x4A504547); // 'JPEG'
+                out.writeInt(seq); out.writeInt(w); out.writeInt(h); out.writeInt(jpg.length);
+                out.write(jpg); out.flush();
+                FRAMES_SENT++;
+            } catch (Throwable t) {
+                SCAP_ERR = "send: " + t;
+            } finally { if (sk != null) try { sk.close(); } catch (Throwable ignore) {} }
+        }});
+    }
+
+    /** ГУ: TCP-приёмник кадров экрана; пишет в files/frames/frameNNNN.jpg (кольцо из 200). */
+    private void startFrameRx() {
+        if (mFrameOn) return; mFrameOn = true;
+        mFrameThread = new Thread(new Runnable() { public void run() {
+            try {
+                java.io.File dir = new java.io.File(getExternalFilesDir(null), "frames");
+                dir.mkdirs(); FRAMES_DIR = dir.getAbsolutePath();
+                java.net.ServerSocket srv = new java.net.ServerSocket();
+                srv.setReuseAddress(true);
+                srv.bind(new java.net.InetSocketAddress(PORT_FRAME));
+                mFrameSrv = srv;
+                while (mFrameOn) {
+                    java.net.Socket c = null;
+                    try {
+                        c = srv.accept();
+                        c.setSoTimeout(5000);
+                        java.io.DataInputStream in = new java.io.DataInputStream(
+                                new java.io.BufferedInputStream(c.getInputStream()));
+                        int magic = in.readInt();
+                        if (magic != 0x4A504547) { c.close(); continue; }
+                        int seq = in.readInt(); int w = in.readInt(); int h = in.readInt();
+                        int len = in.readInt();
+                        if (len <= 0 || len > 4000000) { c.close(); continue; }
+                        byte[] buf = new byte[len];
+                        in.readFully(buf);
+                        int idx = FRAMES_RECV % 200;
+                        java.io.File f = new java.io.File(dir, String.format(java.util.Locale.US, "frame%04d.jpg", idx));
+                        java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+                        fo.write(buf); fo.close();
+                        FRAMES_RECV++;
+                    } catch (Throwable t) {
+                        SCAP_ERR = "recv: " + t;
+                    } finally { if (c != null) try { c.close(); } catch (Throwable ignore) {} }
+                }
+            } catch (Throwable t) { SCAP_ERR = "srv: " + t; mFrameOn = false; }
+        }}, "gs8-frame-rx");
+        mFrameThread.setDaemon(true);
+        mFrameThread.start();
+    }
+
     private void sendDiag() {
         try {
             StringBuilder h = new StringBuilder();

@@ -181,6 +181,12 @@ public class MainActivity extends Activity {
             catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
         }});
 
+        addBtn(root, "Сбор кадров экрана (диагностика): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_SCAP, false);
+            mPrefs.edit().putBoolean(BridgeService.K_SCAP, on).apply();
+            BridgeService.SCAP_ON = on;
+            apply(); toast(on ? "Сбор кадров включён (нужен accessibility на боксе)" : "Сбор кадров выключен"); render();
+        }});
         addBtn(root, "Хост Yango (Car App) на боксе: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_HOST, false);
             mPrefs.edit().putBoolean(BridgeService.K_HOST, on).apply();
@@ -382,6 +388,17 @@ public class MainActivity extends Activity {
         } else {
             sb.append("карточка ещё не прочитана\n");
         }
+
+        sb.append("\n—— СБОР КАДРОВ ЭКРАНА (диагностика) ——\n");
+        sb.append("режим: ").append(mPrefs.getBoolean(BridgeService.K_SCAP, false) ? "ВКЛ" : "выкл")
+          .append("   захват: ").append(android.os.Build.VERSION.SDK_INT >= 30 ? "доступен" : "нужен A11+").append('\n');
+        sb.append("кадров снято: ").append(NavAccessibilityReader.capOk)
+          .append("   ошибок: ").append(NavAccessibilityReader.capErr)
+          .append("   посл.: ").append(NavAccessibilityReader.capLast).append('\n');
+        sb.append("отправлено (бокс): ").append(BridgeService.FRAMES_SENT)
+          .append("   принято (ГУ): ").append(BridgeService.FRAMES_RECV).append('\n');
+        if (!BridgeService.FRAMES_DIR.isEmpty()) sb.append("папка (ГУ): ").append(BridgeService.FRAMES_DIR).append('\n');
+        if (!BridgeService.SCAP_ERR.isEmpty()) sb.append("ошибка канала: ").append(BridgeService.SCAP_ERR).append('\n');
 
         sb.append("\n—— ОЗВУЧКА / ФИНИШ ——\n");
         sb.append("озвучка: ").append(mPrefs.getBoolean(BridgeService.K_TTS, false) ? "ВКЛ" : "выкл")
