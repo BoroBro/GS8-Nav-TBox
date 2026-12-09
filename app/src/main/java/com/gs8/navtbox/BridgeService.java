@@ -246,7 +246,13 @@ public class BridgeService extends Service {
         try { startForeground(NOTIF_ID, buildNotif()); } catch (Exception e) { Log.w(TAG, "fg: " + e); }
         SRC_ON      = mPrefs.getBoolean(K_SRC, false);
         SINK_ON     = mPrefs.getBoolean(K_SINK, false);
+        // Защита по роли железа: источник GPS — только на ГУ, приёмник/арбитр — только на боксе.
+        // Действует независимо от UI/настроек (в т.ч. старый APK, ручное переключение вкладки не того устройства).
+        final boolean isGu = HudOut.hasMeter(this);
+        if (!isGu && SRC_ON)  { SRC_ON  = false; mPrefs.edit().putBoolean(K_SRC, false).apply(); Log.w(TAG, "SRC_ON forced off: this is BOX, not GU"); }
+        if (isGu  && SINK_ON) { SINK_ON = false; mPrefs.edit().putBoolean(K_SINK, false).apply(); Log.w(TAG, "SINK_ON forced off: this is GU, not BOX"); }
         PEER        = mPrefs.getString(K_PEER, "");
+        autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
@@ -789,6 +795,33 @@ public class BridgeService extends Service {
     }
 
     // ---------------------------------------------------------------- служебное
+    // Бокс всегда точка доступа WiFi для ГУ => его IP = IP шлюза (gateway) в DHCP-инфо ГУ.
+    // Это надёжнее ручного ввода и HELLO-широковещания: не зависит от подсети/адресов.
+    private String gatewayIp() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            DhcpInfo d = wm.getDhcpInfo();
+            if (d != null && d.gateway != 0) {
+                int gw = d.gateway;
+                return String.format(Locale.US, "%d.%d.%d.%d",
+                        (gw & 0xff), (gw >> 8 & 0xff), (gw >> 16 & 0xff), (gw >> 24 & 0xff));
+            }
+        } catch (Exception ignore) {}
+        return null;
+    }
+
+    // Вызывается на ГУ: если шлюз известен и отличается от текущего PEER — обновляем и сохраняем.
+    private void autoDetectPeerFromGateway() {
+        if (!HudOut.hasMeter(this)) return; // имеет смысл только на ГУ (бокс — не клиент своей же точки доступа)
+        String gw = gatewayIp();
+        if (gw != null && !gw.isEmpty() && !gw.equals(PEER)) {
+            PEER = gw;
+            mPrefs.edit().putString(K_PEER, gw).apply();
+            Log.i(TAG, "PEER автоопределён по gateway: " + gw);
+            notifyUpdate();
+        }
+    }
+
     private InetAddress broadcastAddr() {
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);

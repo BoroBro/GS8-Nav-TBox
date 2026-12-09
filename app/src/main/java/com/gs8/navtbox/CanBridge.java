@@ -46,6 +46,8 @@ public class CanBridge {
     public static final int INDEX_IFC_SPEED_LIMIT = 10;       // cmd 510 = CMD_IFC_SpeedLimit
     public static final int INDEX_IFC_SPEED_LIMIT_TYPE = 11;  // cmd 511 = CMD_IFC_SpeedLimtValueType
     public static final int INDEX_IFC_SPEED_LIMIT_UNIT = 12;  // cmd 512 = CMD_IFC_SpeedLimitUnit
+    public static final int INDEX_IFC_ZONE_CODE        = 13;  // cmd 513 = CMD_IFC_ZoneCode
+    public static final int INDEX_TSR_SWITCH_REQ       = 31;  // cmd 531 = CMD_TSR_SwitchReq (мастер-тумблер TSR)
 
     // VehicleSpeedConsta
     private static final int HEAD_VEHICLE_SPEED = 608;
@@ -196,6 +198,42 @@ public class CanBridge {
      */
     public boolean setTsrSpeedLimitRaw(Context ctx, int rawValue) {
         return setRaw(ctx, MODULE_IFC, INDEX_IFC_SPEED_LIMIT, 5, rawValue);
+    }
+
+    /** cmd 531 — мастер-тумблер функции TSR (распознавание знаков). 0=выкл, 1=вкл (Acu2ABImp.validArea 0..3). */
+    public boolean setTsrSwitch(Context ctx, int onOff) {
+        return setRaw(ctx, MODULE_IFC, INDEX_TSR_SWITCH_REQ, 2, onOff);
+    }
+
+    /** cmd 511 — тип значения лимита (круглый/прямоуг. знак и т.п., Acu2ABImp.validArea 0..3). */
+    public boolean setTsrSpeedLimitValueType(Context ctx, int type) {
+        return setRaw(ctx, MODULE_IFC, INDEX_IFC_SPEED_LIMIT_TYPE, 2, type);
+    }
+
+    /** cmd 512 — единицы измерения лимита (0=км/ч, 1=mph предположительно, Acu2ABImp.validArea 0..3). */
+    public boolean setTsrSpeedLimitUnit(Context ctx, int unit) {
+        return setRaw(ctx, MODULE_IFC, INDEX_IFC_SPEED_LIMIT_UNIT, 2, unit);
+    }
+
+    /** cmd 513 — код региона/зоны знака (Acu2ABImp.validArea 0..3). */
+    public boolean setTsrZoneCode(Context ctx, int zone) {
+        return setRaw(ctx, MODULE_IFC, INDEX_IFC_ZONE_CODE, 3, zone);
+    }
+
+    /**
+     * Полный пакет для диагностики Task #20: включаем TSR, задаём тип/единицы/зону и сам лимит —
+     * одним вызовом, в правильном порядке (сначала контекст, потом значение), чтобы не зависеть
+     * от того, какие именно поля реально требуются кластеру для отрисовки знака.
+     * zoneCode/valueType/unit подобраны как «обычные» значения (0) — требуют проверки на ГУ.
+     */
+    public boolean setTsrSpeedLimitFull(Context ctx, int rawValue, int valueType, int unit, int zoneCode) {
+        boolean ok = true;
+        ok &= setTsrSwitch(ctx, 1);
+        ok &= setTsrZoneCode(ctx, zoneCode);
+        ok &= setTsrSpeedLimitValueType(ctx, valueType);
+        ok &= setTsrSpeedLimitUnit(ctx, unit);
+        ok &= setTsrSpeedLimitRaw(ctx, rawValue);
+        return ok;
     }
 
     // ------------------------------------------------------------------ DataUtils (порт один в один)

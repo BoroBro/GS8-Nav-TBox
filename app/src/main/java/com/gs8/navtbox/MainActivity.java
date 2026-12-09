@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.11)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.12)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -106,12 +106,22 @@ public class MainActivity extends Activity {
         commonBox.addView(row);
 
         addBtn(guBox, "ИСТОЧНИК (ГУ) → UDP: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
+            if (!HudOut.hasMeter(MainActivity.this)) {
+                mPrefs.edit().putBoolean(BridgeService.K_SRC, false).apply();
+                apply(); toast("Это железо — БОКС, источник GPS доступен только на ГУ. Отключено.");
+                return;
+            }
             boolean on = !mPrefs.getBoolean(BridgeService.K_SRC, false);
             mPrefs.edit().putBoolean(BridgeService.K_SRC, on).apply();
             if (on) needPerms();
             apply(); toast(on ? "Источник включён" : "Источник выключен");
         }});
         addBtn(boxBox, "ПРИЁМНИК (бокс) ← арбитр: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
+            if (HudOut.hasMeter(MainActivity.this)) {
+                mPrefs.edit().putBoolean(BridgeService.K_SINK, false).apply();
+                apply(); toast("Это железо — ГУ, приёмник/арбитр доступен только на боксе. Отключено.");
+                return;
+            }
             boolean on = !mPrefs.getBoolean(BridgeService.K_SINK, false);
             mPrefs.edit().putBoolean(BridgeService.K_SINK, on).apply();
             if (on) needPerms();
@@ -227,6 +237,23 @@ public class MainActivity extends Activity {
             int n = parseIntOr(mCanRaw.getText().toString(), 0);
             boolean ok = BridgeService.CAN.setTsrSpeedLimitRaw(MainActivity.this, n);
             toast((ok ? "Отправлено: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus);
+            render();
+        }});
+        addBtn(guBox, "ДИАГНОСТИКА CAN: включить TSR (мастер-тумблер 531)", new View.OnClickListener() { public void onClick(View v) {
+            if (!CanBridge.hasCanService(MainActivity.this)) {
+                toast("Это не ГУ: ZHCanService не найден"); return;
+            }
+            boolean ok = BridgeService.CAN.setTsrSwitch(MainActivity.this, 1);
+            toast((ok ? "TSR включён: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus);
+            render();
+        }});
+        addBtn(guBox, "ДИАГНОСТИКА CAN: полный пакет (TSR+zone+type+unit+значение выше)", new View.OnClickListener() { public void onClick(View v) {
+            if (!CanBridge.hasCanService(MainActivity.this)) {
+                toast("Это не ГУ: ZHCanService не найден"); return;
+            }
+            int n = parseIntOr(mCanRaw.getText().toString(), 0);
+            boolean ok = BridgeService.CAN.setTsrSpeedLimitFull(MainActivity.this, n, 0, 0, 0);
+            toast((ok ? "Пакет отправлен: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus);
             render();
         }});
 
