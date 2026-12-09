@@ -32,11 +32,17 @@ public class ScreenNavReader {
 
     private static volatile boolean running = false;
     private static Thread thread;
-    private static long intervalMs = 500;          // период на ходу
-    private static final long INTERVAL_STOPPED_MS = 3000; // период, когда машина стоит (экономим CPU/тепло)
-    private static final float STOP_SPD_MS = 0.4f;         // порог "стоим", м/с (~1.4 км/ч)
-    private static final long  STOP_HOLD_MS = 3000;        // держим скорость=0 это время, прежде чем сбавить темп
-    private static volatile long mMovingSinceMs = 0;       // когда в последний раз видели движение (0 = давно)
+    private static long intervalMs = 500;          // базовый период (близкий манёвр, метры)
+    private static final long INTERVAL_STOPPED_MS  = 3000;  // машина стоит дольше STOP_HOLD_MS
+    private static final long INTERVAL_NO_ROUTE_MS = 5000;  // в Yango давно не видно панели навигации вообще
+    private static final long DIST_TIER_NEAR_M  = 300;      // <300 м — полная частота (вот-вот исполнять)
+    private static final long DIST_TIER_MID_M   = 1000;     // 300..1000 м — раз в секунду
+    private static final long INTERVAL_MID_MS   = 1000;
+    private static final long INTERVAL_FAR_MS   = 2500;     // >=1 км — редко, дистанция ещё велика
+    private static final long NO_ROUTE_HOLD_MS  = 10000;    // сколько ждём перед тем как счесть "маршрута нет"
+    private static final float STOP_SPD_MS = 0.4f;          // порог "стоим", м/с (~1.4 км/ч)
+    private static final long  STOP_HOLD_MS = 3000;         // держим скорость=0 это время, прежде чем сбавить темп
+    private static volatile long mMovingSinceMs = 0;        // когда в последний раз видели движение (0 = давно)
 
     // шаблоны (грузятся один раз из assets/nav_templates)
     private static List<NavVision.Tmpl> arrows, lanes;
@@ -71,21 +77,41 @@ public class ScreenNavReader {
      * (дистанция не убывает) — сканировать в это время с той же частотой, что и на ходу, смысла нет.
      * Поэтому при устойчивом нуле скорости снижаем частоту в разы; как только поехали — сразу назад.
      */
+    /** Частота по дистанции до манёвра: на километровых отрезках нет смысла снимать так же часто,
+     *  как при исполнении поворота через 20-100 м — там решает каждая сотня миллисекунд, здесь нет. */
+    private static long distanceTierMs() {
+        NavParsers.NavManeuver m = last;
+        if (m == null || m.distMeters < 0) return intervalMs;  // манёвр неизвестен — не рискуем, быстро
+        int d = m.distMeters;
+        if (d < DIST_TIER_NEAR_M) return intervalMs;
+        if (d < DIST_TIER_MID_M)  return INTERVAL_MID_MS;
+        return INTERVAL_FAR_MS;
+    }
+
     private static long effectiveIntervalMs() {
-        float spd = BridgeService.CAR_SPD;               // м/с, на боксе обновляется из GB2-пакетов ГУ; -1 = нет данных
         long now = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+
+        // 1. В Yango давно не видно панели навигации вообще — маршрута, скорее всего, просто нет
+        //    (едем без маршрута). Снимать экран ради этого на полной частоте незачем — изредка
+        //    проверяем, не появился ли маршрут, и тут же возвращаемся к обычному темпу, как появится.
+        boolean noRoute = (lastMs == 0) || (nowWall - lastMs) > NO_ROUTE_HOLD_MS;
+        if (noRoute) return INTERVAL_NO_ROUTE_MS;
+
+        // 2. Скорость машины
+        float spd = BridgeService.CAR_SPD;               // м/с, на боксе обновляется из GB2-пакетов ГУ; -1 = нет данных
         long pktAge = (BridgeService.LAST_PKT_MS == 0) ? Long.MAX_VALUE : (now - BridgeService.LAST_PKT_MS);
         boolean haveFreshSpeed = spd >= 0f && pktAge < 3000;
         if (!haveFreshSpeed || spd > STOP_SPD_MS) {
-            // нет свежих данных о скорости (например, оборвалась связь с ГУ) — не рискуем, сканируем быстро;
-            // либо реально едем — тоже быстро.
+            // нет свежих данных о скорости (например, оборвалась связь с ГУ) — не рискуем по скорости,
+            // но частоту всё равно подстраиваем под дистанцию до манёвра; либо реально едем — тоже по дистанции.
             mMovingSinceMs = now;
-            return intervalMs;
+            return distanceTierMs();
         }
         // сюда попадаем только когда точно знаем: скорость свежая и около нуля
         if (mMovingSinceMs == 0) mMovingSinceMs = now;
         boolean longStopped = (now - mMovingSinceMs) > STOP_HOLD_MS;
-        return longStopped ? INTERVAL_STOPPED_MS : intervalMs;
+        return longStopped ? INTERVAL_STOPPED_MS : distanceTierMs();
     }
 
     private static void loop() {
