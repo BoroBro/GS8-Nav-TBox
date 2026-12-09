@@ -65,6 +65,7 @@ public class BridgeService extends Service {
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
+    public static final String K_SCREEN  = "screen_cv_on";     // манёвры по скриншоту (CV), бокс
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -122,6 +123,7 @@ public class BridgeService extends Service {
     public static volatile int     DIAG_RX_CNT = 0;
     public static volatile String  DIAG_FILE = "";     // куда записан принятый журнал
     public static volatile boolean SCAP_ON = false;    // сбор кадров экрана (бокс)
+    public static volatile boolean SCREEN_ON = false;  // манёвры по скриншоту (CV), бокс
     public static volatile int     FRAMES_SENT = 0;    // кадров отправлено (бокс)
     public static volatile int     FRAMES_RECV = 0;    // кадров принято (ГУ)
     public static volatile String  SCAP_ERR = "";      // последняя ошибка кадрового канала
@@ -241,13 +243,14 @@ public class BridgeService extends Service {
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = mPrefs.getBoolean(K_HOST, false);
         SCAP_ON       = mPrefs.getBoolean(K_SCAP, false);
+        SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
         RUNNING = true;
         apply();
         return START_STICKY;
     }
 
     private void apply() {
-        if (!SRC_ON && !SINK_ON && !OVERLAY_ON) { stopAll(); stopSelf(); RUNNING = false; return; }
+        if (!SRC_ON && !SINK_ON && !OVERLAY_ON && !SCREEN_ON) { stopAll(); stopSelf(); RUNNING = false; return; }
         acquireLocks();
         startGnss();                         // нужен и источнику (отдаём), и приёмнику (запасной GPS «тёплый»)
         if (SINK_ON) startSink(); else stopSink();
@@ -255,6 +258,7 @@ public class BridgeService extends Service {
         if (SINK_ON) startHelloTx(); else stopHelloTx();
         applyOverlay();
         applyNav();
+        if (SCREEN_ON) ScreenNavReader.start(this); else ScreenNavReader.stop();
         notifyUpdate();
     }
 
@@ -893,6 +897,11 @@ public class BridgeService extends Service {
     /** Свежайший манёвр из двух источников на боксе: уведомление (фон) + экран (перед. план). */
     private NavParsers.NavManeuver freshestManeuver() {
         long now = System.currentTimeMillis();
+        // CV по скриншоту — основной источник, когда панель Yango видна на экране.
+        // Если панель свёрнута/перекрыта, last протухает (<3с) и падаем на фоновые ридеры ниже.
+        NavParsers.NavManeuver scr = ScreenNavReader.last;
+        long scrMs = ScreenNavReader.lastMs;
+        if (scr != null && scr.navigating && scrMs != 0 && (now - scrMs) < 3000) return scr;
         NavParsers.NavManeuver ntf = NavNotificationListener.last;
         long ntfMs = NavNotificationListener.lastMs;
         NavParsers.NavManeuver acc = NavAccessibilityReader.last;
@@ -1118,6 +1127,7 @@ public class BridgeService extends Service {
         if (mStockGuard != null) { try { mStockGuard.unbind(); } catch (Exception ignore) {} mStockGuard = null; }
         if (mTts != null) { try { mTts.shutdown(); } catch (Exception ignore) {} mTts = null; }
         if (mYangoHost != null) { try { mYangoHost.stop(); } catch (Exception ignore) {} mYangoHost = null; }
+        try { ScreenNavReader.stop(); } catch (Throwable ignore) {}
         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
     }
 

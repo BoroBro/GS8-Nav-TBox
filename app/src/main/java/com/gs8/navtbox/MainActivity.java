@@ -187,6 +187,12 @@ public class MainActivity extends Activity {
             BridgeService.SCAP_ON = on;
             apply(); toast(on ? "Сбор кадров включён (нужен accessibility на боксе)" : "Сбор кадров выключен"); render();
         }});
+        addBtn(root, "Манёвры по скриншоту (CV, бокс): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_SCREEN, false);
+            mPrefs.edit().putBoolean(BridgeService.K_SCREEN, on).apply();
+            BridgeService.SCREEN_ON = on;
+            apply(); toast(on ? "CV-манёвры включены (нужен root на боксе)" : "CV-манёвры выключены"); render();
+        }});
         addBtn(root, "Хост Yango (Car App) на боксе: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_HOST, false);
             mPrefs.edit().putBoolean(BridgeService.K_HOST, on).apply();
@@ -335,6 +341,14 @@ public class MainActivity extends Activity {
               .append(BridgeService.NAV_ETA).append('\n');
         }
         if (!BridgeService.LAST_FIX.isEmpty()) sb.append("\nпоследний фикс: ").append(BridgeService.LAST_FIX);
+        sb.append("\n—— CV (скриншот, бокс) ——\n");
+        sb.append("CV-манёвры: ").append(mPrefs.getBoolean(BridgeService.K_SCREEN, false) ? "ВКЛ" : "выкл")
+          .append("   ").append(ScreenNavReader.status).append('\n');
+        if (ScreenNavReader.isRunning())
+            sb.append("кадров ").append(ScreenNavReader.frames)
+              .append(", разбор ").append(ScreenNavReader.lastProcMs).append(" мс")
+              .append(ScreenNavReader.lastLimit.equals("?") ? "" : "  лимит(карта) " + ScreenNavReader.lastLimit)
+              .append('\n');
         sb.append("\n—— МАНЁВРЫ -> HUD ——\n");
         sb.append("MeterController (это ГУ): ").append(HudOut.hasMeter(this) ? "есть ✓" : "нет (это бокс)").append('\n');
         sb.append("вывод на HUD: ").append(mPrefs.getBoolean(BridgeService.K_HUD, false) ? "ВКЛ" : "выкл")
