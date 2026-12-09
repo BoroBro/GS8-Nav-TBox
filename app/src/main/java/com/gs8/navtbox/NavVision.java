@@ -129,7 +129,7 @@ public class NavVision {
     static double matchBest(boolean[][] live,boolean[][] tmpl){
         double best=0;
         for(double sc:SCALES){ int s=(int)Math.round(N*sc); boolean[][] t=scaleNearest(tmpl,s);
-            for(int dx=-8;dx<=8;dx+=4)for(int dy=-8;dy<=8;dy+=4){
+            for(int dx=-8;dx<=8;dx+=8)for(int dy=-8;dy<=8;dy+=8){
                 boolean[][] c=new boolean[N][N]; int oy=(N-s)/2+dy, ox=(N-s)/2+dx;
                 for(int y=0;y<s;y++){int ty=oy+y; if(ty<0||ty>=N)continue; for(int x=0;x<s;x++){int tx=ox+x; if(tx<0||tx>=N)continue; if(t[y][x])c[ty][tx]=true;}}
                 double v=iou(live,c); if(v>best)best=v;
@@ -148,10 +148,10 @@ public class NavVision {
             boolean[][] unitM_m,boolean[][] unitM_km,boolean[][] unitB_m,boolean[][] unitB_km){
         Result res=new Result();
         int rw=(int)(w*0.42), rh=(int)(h*0.45);
-        byte[] bmask=new byte[w*h];
-        for(int y=0;y<rh;y++)for(int x=0;x<rw;x++){ if(blue(hsv(px[y*w+x]))) bmask[y*w+x]=1; }
-        bmask=erode(dilate(bmask,w,h,7),w,h,7);
-        int[] blab=new int[w*h]; List<Comp> bc=cc(bmask,w,h,blab,1);
+        byte[] bmask=new byte[rw*rh];
+        for(int y=0;y<rh;y++)for(int x=0;x<rw;x++){ if(blue(hsv(px[y*w+x]))) bmask[y*rw+x]=1; }
+        bmask=erode(dilate(bmask,rw,rh,7),rw,rh,7);
+        int[] blab=new int[rw*rh]; List<Comp> bc=cc(bmask,rw,rh,blab,1);
         if(bc.isEmpty()){res.type="no panel";return res;}
         Comp panel=bc.get(0); for(Comp c:bc) if(c.area>panel.area) panel=c;
         int px0=panel.x,py0=panel.y,pw=panel.w,ph=panel.h; res.panelW=pw; res.panelH=ph;
@@ -230,11 +230,12 @@ public class NavVision {
 
     static String readLimit(int[] px,int w,int h,boolean[][][] digM,boolean[][][] digB){
         int x0=(int)(w*0.45), x1=(int)(w*0.80), y1=(int)(h*0.22);
-        byte[] rm=new byte[w*h]; for(int y=0;y<y1;y++)for(int x=x0;x<x1;x++){ if(red(hsv(px[y*w+x]))) rm[y*w+x]=1; }
-        rm=erode(dilate(rm,w,h,2),w,h,2);
-        int[] rl=new int[w*h]; List<Comp> rc=cc(rm,w,h,rl,1); if(rc.isEmpty())return "?";
+        int lrw=x1-x0, lrh=y1;
+        byte[] rm=new byte[lrw*lrh]; for(int y=0;y<lrh;y++)for(int x=0;x<lrw;x++){ if(red(hsv(px[y*w+(x0+x)]))) rm[y*lrw+x]=1; }
+        rm=erode(dilate(rm,lrw,lrh,2),lrw,lrh,2);
+        int[] rl=new int[lrw*lrh]; List<Comp> rc=cc(rm,lrw,lrh,rl,1); if(rc.isEmpty())return "?";
         Comp ring=rc.get(0); for(Comp c:rc) if(c.area>ring.area) ring=c;
-        int ins=(int)(ring.w*0.22); int sx=ring.x+ins, sy=ring.y+ins, sw=ring.w-2*ins, sh=ring.h-2*ins;
+        int ins=(int)(ring.w*0.22); int sx=x0+ring.x+ins, sy=ring.y+ins, sw=ring.w-2*ins, sh=ring.h-2*ins;
         if(sw<=0||sh<=0)return "?";
         byte[] dk=new byte[sw*sh];
         for(int y=0;y<sh;y++)for(int x=0;x<sw;x++){ int[] hv=hsv(px[(sy+y)*w+(sx+x)]); if(hv[2]<=110) dk[y*sw+x]=1; }

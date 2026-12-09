@@ -31,6 +31,8 @@ public class MainActivity extends Activity {
 
     private SharedPreferences mPrefs;
     private EditText mPeerIp;
+    private EditText mCanRaw;
+    private LinearLayout mGuBox, mBoxBox, mCommonBox;
     private TextView mStatus;
     private final Handler mUi = new Handler(Looper.getMainLooper());
 
@@ -53,13 +55,36 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.10)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.11)");
         title.setTextSize(18);
         root.addView(title);
 
         addBtn(root, "\u2190 Назад (свернуть, к прошлому приложению)", new View.OnClickListener() { public void onClick(View v) {
             moveTaskToBack(true);
         }});
+
+        // переключатель вкладок: ГУ / Бокс / Общие (Task #15)
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        final Button tabGu = new Button(this), tabBox = new Button(this), tabCommon = new Button(this);
+        tabGu.setText("ГУ"); tabBox.setText("Бокс"); tabCommon.setText("Общие");
+        tabGu.setAllCaps(false); tabBox.setAllCaps(false); tabCommon.setAllCaps(false);
+        for (Button tb : new Button[]{tabGu, tabBox, tabCommon})
+            tb.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabs.addView(tabGu); tabs.addView(tabBox); tabs.addView(tabCommon);
+        root.addView(tabs);
+
+        final LinearLayout guBox = new LinearLayout(this);
+        final LinearLayout boxBox = new LinearLayout(this);
+        final LinearLayout commonBox = new LinearLayout(this);
+        guBox.setOrientation(LinearLayout.VERTICAL);
+        boxBox.setOrientation(LinearLayout.VERTICAL);
+        commonBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(guBox); root.addView(boxBox); root.addView(commonBox);
+        mGuBox = guBox; mBoxBox = boxBox; mCommonBox = commonBox;
+        tabGu.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab("GU"); }});
+        tabBox.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab("BOX"); }});
+        tabCommon.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab("COMMON"); }});
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -78,34 +103,34 @@ public class MainActivity extends Activity {
             apply(); toast("IP сохранён");
         }});
         row.addView(save);
-        root.addView(row);
+        commonBox.addView(row);
 
-        addBtn(root, "ИСТОЧНИК (ГУ) → UDP: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(guBox, "ИСТОЧНИК (ГУ) → UDP: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_SRC, false);
             mPrefs.edit().putBoolean(BridgeService.K_SRC, on).apply();
             if (on) needPerms();
             apply(); toast(on ? "Источник включён" : "Источник выключен");
         }});
-        addBtn(root, "ПРИЁМНИК (бокс) ← арбитр: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "ПРИЁМНИК (бокс) ← арбитр: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_SINK, false);
             mPrefs.edit().putBoolean(BridgeService.K_SINK, on).apply();
             if (on) needPerms();
             apply(); toast(on ? "Приёмник включён" : "Приёмник выключен");
         }});
-        addBtn(root, "ТЕСТ: сдвиг +1 км (вкл/выкл)", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "ТЕСТ: сдвиг +1 км (вкл/выкл)", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_OFFSET, false);
             mPrefs.edit().putBoolean(BridgeService.K_OFFSET, on).apply();
             BridgeService.TEST_OFFSET = on;
             apply(); toast(on ? "Сдвиг +1 км ВКЛ" : "Сдвиг выкл");
         }});
-        addBtn(root, "Сглаживание: выкл / мягкое / среднее / полное", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Сглаживание: выкл / мягкое / среднее / полное", new View.OnClickListener() { public void onClick(View v) {
             int lvl = (mPrefs.getInt(BridgeService.K_SMOOTH_LVL, 2) + 1) % 4;
             mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, lvl).apply();
             BridgeService.SMOOTH_LVL = lvl;
             BridgeService.SMOOTH = lvl > 0;
             apply(); toast("Сглаживание: " + BridgeService.smoothName(lvl));
         }});
-        addBtn(root, "ПЛАШКА поверх окон: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(commonBox, "ПЛАШКА поверх окон: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_OVERLAY, false);
             if (on && !OverlayWidget.canShow(MainActivity.this)) {
                 toast("Нужно разрешение «поверх других приложений»");
@@ -116,32 +141,32 @@ public class MainActivity extends Activity {
             BridgeService.OVERLAY_ON = on;
             apply(); toast(on ? "Плашка включена — тащи пальцем" : "Плашка скрыта");
         }});
-        addBtn(root, "Разрешение «поверх других приложений»", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(commonBox, "Разрешение «поверх других приложений»", new View.OnClickListener() { public void onClick(View v) {
             askOverlayPerm();
         }});
-        addBtn(root, "Настройки локации", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(commonBox, "Настройки локации", new View.OnClickListener() { public void onClick(View v) {
             startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
         }});
-        addBtn(root, "Настройки разработчика (mock-приложение)", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(commonBox, "Настройки разработчика (mock-приложение)", new View.OnClickListener() { public void onClick(View v) {
             try { startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
             catch (Exception e) { toast("Откройте «Для разработчиков» вручную"); }
         }});
-        addBtn(root, "Батарея: снять ограничения для приложения", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(commonBox, "Батарея: снять ограничения для приложения", new View.OnClickListener() { public void onClick(View v) {
             try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
             catch (Exception e) { toast("Настройка недоступна"); }
         }});
-        addBtn(root, "Доступ к уведомлениям (чтение манёвров)", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Доступ к уведомлениям (чтение манёвров)", new View.OnClickListener() { public void onClick(View v) {
             try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
             catch (Exception e) { toast("Откройте: Настройки → Доступ к уведомлениям"); }
         }});
-        addBtn(root, "Профиль навигатора: AUTO / YANDEX / GENERIC", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Профиль навигатора: AUTO / YANDEX / GENERIC", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO");
             String nxt = cur.equals("AUTO") ? "YANDEX" : cur.equals("YANDEX") ? "GENERIC" : "AUTO";
             mPrefs.edit().putString(BridgeService.K_NAV_PROFILE, nxt).apply();
             toast("Профиль навигатора: " + nxt);
             render();
         }});
-        addBtn(root, "Арбитр: ГУ (как было) / BEST (больше спутников)", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Арбитр: ГУ (как было) / BEST (больше спутников)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_ARB_MODE, "HU");
             String nxt = cur.equals("HU") ? "BEST" : "HU";
             mPrefs.edit().putString(BridgeService.K_ARB_MODE, nxt).apply();
@@ -149,7 +174,7 @@ public class MainActivity extends Activity {
             apply();
             toast("Арбитр: " + (nxt.equals("HU") ? "ГУ-приоритет" : "BEST (по спутникам)"));
         }});
-        addBtn(root, "Вывод манёвров на HUD (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(guBox, "Вывод манёвров на HUD (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_HUD, false);
             if (on && !HudOut.hasMeter(MainActivity.this)) {
                 toast("Это не ГУ: MeterController не найден — вывод на HUD тут недоступен");
@@ -160,14 +185,58 @@ public class MainActivity extends Activity {
             toast(on ? "Вывод на HUD включён" : "Вывод на HUD выключен");
             render();
         }});
+        addBtn(guBox, "Скорость (ГУ): GPS / Авто(CAN)", new View.OnClickListener() { public void onClick(View v) {
+            String cur = mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS");
+            String nxt = cur.equals("GPS") ? "AUTO_CAN" : "GPS";
+            if (nxt.equals("AUTO_CAN") && !CanBridge.hasCanService(MainActivity.this)) {
+                toast("Это не ГУ: ZHCanService не найден — CAN-скорость тут недоступна");
+                return;
+            }
+            mPrefs.edit().putString(BridgeService.K_SPEED_SOURCE, nxt).apply();
+            apply();
+            toast("Источник скорости: " + nxt);
+            render();
+        }});
+        {
+            LinearLayout canRow = new LinearLayout(this);
+            canRow.setOrientation(LinearLayout.HORIZONTAL);
+            mCanRaw = new EditText(this);
+            mCanRaw.setHint("raw 0..31 (TSR_SpdLimit)");
+            mCanRaw.setSingleLine(true);
+            mCanRaw.setText("0");
+            mCanRaw.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            canRow.addView(mCanRaw);
+            Button minus = new Button(this);
+            minus.setText("-1"); minus.setAllCaps(false);
+            minus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) - 1));
+            }});
+            canRow.addView(minus);
+            Button plus = new Button(this);
+            plus.setText("+1"); plus.setAllCaps(false);
+            plus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) + 1));
+            }});
+            canRow.addView(plus);
+            guBox.addView(canRow);
+        }
+        addBtn(guBox, "ДИАГНОСТИКА CAN: записать TSR_SpdLimit = значение выше", new View.OnClickListener() { public void onClick(View v) {
+            if (!CanBridge.hasCanService(MainActivity.this)) {
+                toast("Это не ГУ: ZHCanService не найден"); return;
+            }
+            int n = parseIntOr(mCanRaw.getText().toString(), 0);
+            boolean ok = BridgeService.CAN.setTsrSpeedLimitRaw(MainActivity.this, n);
+            toast((ok ? "Отправлено: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus);
+            render();
+        }});
 
-        addBtn(root, "Озвучка манёвров (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(guBox, "Озвучка манёвров (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_TTS, false);
             mPrefs.edit().putBoolean(BridgeService.K_TTS, on).apply();
             BridgeService.TTS_ON = on;
             apply(); toast(on ? "Озвучка включена" : "Озвучка выключена"); render();
         }});
-        addBtn(root, "Удержание финиша на HUD: 0/3/5/7/10/15 с", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(guBox, "Удержание финиша на HUD: 0/3/5/7/10/15 с", new View.OnClickListener() { public void onClick(View v) {
             int[] opt = {0,3,5,7,10,15};
             int cur = mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7);
             int idx = 0; for (int i = 0; i < opt.length; i++) if (opt[i] == cur) { idx = i; break; }
@@ -176,34 +245,34 @@ public class MainActivity extends Activity {
             BridgeService.FINISH_HOLD_S = nxt;
             apply(); toast("Удержание финиша: " + nxt + " с"); render();
         }});
-        addBtn(root, "Чтение с экрана (accessibility): открыть настройку", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Чтение с экрана (accessibility): открыть настройку", new View.OnClickListener() { public void onClick(View v) {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
             catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
         }});
 
-        addBtn(root, "Сбор кадров экрана (диагностика): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Сбор кадров экрана (диагностика): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_SCAP, false);
             mPrefs.edit().putBoolean(BridgeService.K_SCAP, on).apply();
             BridgeService.SCAP_ON = on;
             apply(); toast(on ? "Сбор кадров включён (нужен accessibility на боксе)" : "Сбор кадров выключен"); render();
         }});
-        addBtn(root, "Манёвры по скриншоту (CV, бокс): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Манёвры по скриншоту (CV, бокс): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_SCREEN, false);
             mPrefs.edit().putBoolean(BridgeService.K_SCREEN, on).apply();
             BridgeService.SCREEN_ON = on;
             apply(); toast(on ? "CV-манёвры включены (нужен root на боксе)" : "CV-манёвры выключены"); render();
         }});
-        addBtn(root, "Хост Yango (Car App) на боксе: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Хост Yango (Car App) на боксе: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_HOST, false);
             mPrefs.edit().putBoolean(BridgeService.K_HOST, on).apply();
             BridgeService.HOST_ON = on;
             apply(); toast(on ? "Хост Yango включён" : "Хост выключен"); render();
         }});
-        addBtn(root, "Проверить root / включить wifi-adb (бокс)", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Проверить root / включить wifi-adb (бокс)", new View.OnClickListener() { public void onClick(View v) {
             RootAdb.checkAndEnable(MainActivity.this);
             toast("Проверяю root… смотри статус (подтверди su на боксе)"); render();
         }});
-        addBtn(root, "Показать карту Yango (хост) — управляемая", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Показать карту Yango (хост) — управляемая", new View.OnClickListener() { public void onClick(View v) {
             if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
             startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
         }});
@@ -220,8 +289,17 @@ public class MainActivity extends Activity {
         outer.addView(logSv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 60f));
 
         setContentView(outer);
+        showTab(HudOut.hasMeter(this) ? "GU" : "BOX");
         needPerms();
         apply();
+    }
+
+    /** Task #15: показать одну из трёх вкладок настроек, остальные скрыть. */
+    private void showTab(String which) {
+        if (mGuBox == null) return;
+        mGuBox.setVisibility("GU".equals(which) ? View.VISIBLE : View.GONE);
+        mBoxBox.setVisibility("BOX".equals(which) ? View.VISIBLE : View.GONE);
+        mCommonBox.setVisibility("COMMON".equals(which) ? View.VISIBLE : View.GONE);
     }
 
     private void addBtn(LinearLayout root, String label, View.OnClickListener l) {
@@ -367,6 +445,18 @@ public class MainActivity extends Activity {
               .append(", подавлена ").append(StockNavGuard.stopped).append(" раз\n");
         }
 
+        sb.append("\n—— CAN (ГУ) ——\n");
+        sb.append("ZHCanService: ").append(CanBridge.hasCanService(this) ? "есть \u2713" : "нет (это бокс)")
+          .append("   источник скорости: ").append(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")).append('\n');
+        sb.append(CanBridge.status).append('\n');
+        sb.append("кадров CAN: всего ").append(CanBridge.rxFrames)
+          .append("  VehicleSpeed ").append(CanBridge.rxSpeedFrames).append('\n');
+        sb.append("скорость по CAN: ").append(fmtSpd(CanBridge.speedKmh >= 0 ? CanBridge.speedKmh / 3.6f : -1f))
+          .append(CanBridge.speedMs == 0 ? "" : ("  (" + (SystemClock.elapsedRealtime() - CanBridge.speedMs) + " мс назад)"))
+          .append('\n');
+        sb.append("записей отправлено: ").append(CanBridge.txCount)
+          .append("   ").append(CanBridge.lastTxStatus).append('\n');
+
         sb.append("\n—— МАНЁВРЫ ИЗ УВЕДОМЛЕНИЯ (бокс) ——\n");
         sb.append("профиль: ").append(mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO"))
           .append("   слушатель: ").append(NavNotificationListener.connected ? "подключён ✓" : "нет доступа")
@@ -443,6 +533,10 @@ public class MainActivity extends Activity {
 
     private static String fmtSpd(float v) {
         return v < 0 ? "—" : String.format(Locale.US, "%.0f км/ч", v * 3.6f);
+    }
+
+    private static int parseIntOr(String s, int def) {
+        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }

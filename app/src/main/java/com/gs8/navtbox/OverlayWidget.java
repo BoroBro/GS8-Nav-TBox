@@ -197,10 +197,17 @@ public class OverlayWidget {
                 acc > 0 ? ("±" + String.format(Locale.US, "%.1f", acc) + " м") : "± —",
                 spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч"));
 
-        // в режиме МАШИНА значимы спутники ГУ, свои показываем справочно
-        String carSats = BridgeService.CAR_SATS < 0 ? "—" : String.valueOf(BridgeService.CAR_SATS);
-        mSats.setText(String.format(Locale.US, "спутн: ГУ %s | бокс %d/%d",
-                carSats, BridgeService.OWN_USED, BridgeService.OWN_VIEW));
+        if (HudOut.hasMeter(mCtx)) {
+            // На самом ГУ "свои" спутники — это и есть спутники машины: отдельный виджет
+            // "в фиксе из скольки видимых", без сравнения с боксом (Task #19).
+            mSats.setText(String.format(Locale.US, "спутн. ГУ: фикс %d из %d видно  (C/N0 %.0f)",
+                    BridgeService.OWN_USED, BridgeService.OWN_VIEW, BridgeService.OWN_CN0));
+        } else {
+            // На боксе — сравнение: спутники ГУ (из пакета) vs свои спутники бокса.
+            String carSats = BridgeService.CAR_SATS < 0 ? "—" : String.valueOf(BridgeService.CAR_SATS);
+            mSats.setText(String.format(Locale.US, "спутн: ГУ %s | бокс %d/%d",
+                    carSats, BridgeService.OWN_USED, BridgeService.OWN_VIEW));
+        }
     }
 
     // ------------------------------------------------------------------ перенос

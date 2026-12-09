@@ -66,6 +66,7 @@ public class BridgeService extends Service {
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
     public static final String K_SCREEN  = "screen_cv_on";     // манёвры по скриншоту (CV), бокс
+    public static final String K_SPEED_SOURCE = "speed_source"; // GPS / AUTO_CAN — источник скорости (ГУ)
 
     // пороги арбитра
     private static final long  STALE_MS    = 3000;
@@ -117,6 +118,8 @@ public class BridgeService extends Service {
     public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
     public static volatile float   BNAV_SPD = 0f;     // скорость из пакета (экстраполяция)
     public static volatile BridgeService INSTANCE;    // для событийного пуша манёвра из хоста
+    public static volatile String  SPEED_SOURCE = "GPS"; // GPS / AUTO_CAN
+    public static final CanBridge CAN = new CanBridge(); // мост к штатному CAN (сторона ГУ)
     public static volatile long    BNAV_MS = 0;        // когда ГУ принял манёвр (elapsedRealtime)
     public static volatile String  HU_ADDR = "";       // адрес ГУ (для unicast манёвров)
     public static volatile long    DIAG_RX_MS = 0;
@@ -181,6 +184,7 @@ public class BridgeService extends Service {
     private java.net.ServerSocket mFrameSrv;
     private java.util.concurrent.ExecutorService mFrameTx;
     private HudOut mHudOut;
+    private volatile Location mLastSrcLoc;   // последний фикс источника (ГУ), для частой пересылки CAN-скорости
     private TtsAnnouncer mTts;
     private YangoHost mYangoHost;
     private long mFinishLatchUntil = 0;
@@ -253,6 +257,7 @@ public class BridgeService extends Service {
         HOST_ON       = mPrefs.getBoolean(K_HOST, false);
         SCAP_ON       = mPrefs.getBoolean(K_SCAP, false);
         SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
+        SPEED_SOURCE  = mPrefs.getString(K_SPEED_SOURCE, "GPS");
         RUNNING = true;
         apply();
         return START_STICKY;
@@ -283,7 +288,7 @@ public class BridgeService extends Service {
             EFF_SPD = loc.hasSpeed() ? loc.getSpeed() : -1f;
             mLastOwnFixRtMs = SystemClock.elapsedRealtime();
             mOwnAcc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
-            if (SRC_ON) { mLastSendMs = SystemClock.elapsedRealtime(); sendUdp(loc); }
+            if (SRC_ON) { mLastSendMs = SystemClock.elapsedRealtime(); mLastSrcLoc = loc; sendUdp(loc); }
         }
         @Override public void onStatusChanged(String p, int s, Bundle e) {}
         @Override public void onProviderEnabled(String p) {}
@@ -360,7 +365,9 @@ public class BridgeService extends Service {
         final float  acc = loc.hasAccuracy() ? loc.getAccuracy() : 5f;
         final double alt = loc.hasAltitude() ? loc.getAltitude() : 0.0;
         final float  brg = loc.hasBearing() ? loc.getBearing() : 0f;
-        final float  spd = loc.hasSpeed() ? loc.getSpeed() : 0f;
+        final boolean canSpdOk = "AUTO_CAN".equals(SPEED_SOURCE) && CanBridge.speedKmh >= 0
+                && (SystemClock.elapsedRealtime() - CanBridge.speedMs) < 3000;
+        final float  spd = canSpdOk ? (CanBridge.speedKmh / 3.6f) : (loc.hasSpeed() ? loc.getSpeed() : 0f);
         final long   t   = loc.getTime();
         final int    su  = OWN_USED, sv = OWN_VIEW;
         final String peer = PEER;
@@ -845,6 +852,10 @@ public class BridgeService extends Service {
             mTts = new TtsAnnouncer();
             mTts.init(getApplicationContext());
         }
+        // ГУ: слушаем CAN-скорость, только если выбран источник Авто(CAN)
+        boolean wantCan = HudOut.hasMeter(this) && "AUTO_CAN".equals(SPEED_SOURCE) && CanBridge.hasCanService(this);
+        if (wantCan && !CanBridge.listening) CAN.startListening(this);
+        else if (!wantCan && CanBridge.listening) CAN.stopListening();
         // хост Yango (Car App) — на боксе, где установлен навигатор
         if (HOST_ON) {
             if (mYangoHost == null) {
@@ -862,6 +873,13 @@ public class BridgeService extends Service {
             // БОКС: свежайший манёвр из любого источника (уведомление/экран) -> на ГУ
             NavParsers.NavManeuver m = freshestManeuver();
             if (SINK_ON && m != null && m.navigating) sendNav(m);
+
+            // ГУ: скорость от CAN обновляется быстрее фикса GPS — досылаем её на боксе чаще
+            if (SRC_ON && "AUTO_CAN".equals(SPEED_SOURCE) && mLastSrcLoc != null
+                    && CanBridge.speedKmh >= 0
+                    && (SystemClock.elapsedRealtime() - CanBridge.speedMs) < 3000) {
+                sendUdp(mLastSrcLoc);
+            }
 
             // ГУ: рисуем / держим финиш / гасим
             if (HUD_OUT && mHudOut != null) {
@@ -1135,6 +1153,7 @@ public class BridgeService extends Service {
         if (mHudOut != null) { try { mHudOut.clear(); } catch (Exception ignore) {} }
         if (mStockGuard != null) { try { mStockGuard.unbind(); } catch (Exception ignore) {} mStockGuard = null; }
         if (mTts != null) { try { mTts.shutdown(); } catch (Exception ignore) {} mTts = null; }
+        if (CanBridge.listening) { try { CAN.stopListening(); } catch (Exception ignore) {} }
         if (mYangoHost != null) { try { mYangoHost.stop(); } catch (Exception ignore) {} mYangoHost = null; }
         try { ScreenNavReader.stop(); } catch (Throwable ignore) {}
         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;

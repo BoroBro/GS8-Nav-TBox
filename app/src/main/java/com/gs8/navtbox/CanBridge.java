@@ -1,0 +1,254 @@
+package com.gs8.navtbox;
+
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.os.SystemClock;
+
+import java.io.File;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+
+import dalvik.system.DexClassLoader;
+
+/**
+ * Мост к штатному CAN-сервису (сторона ГУ). Грузит android.zhonghong.mcuservice.CanProxy
+ * из ZHCanService.apk тем же приёмом DexClassLoader+reflection, что и HudOut — MapBus.
+ *
+ * Разобрано по декомпилированным исходникам (fw_apks/GAC_decompiled_sources.zip):
+ *  - CanProxy(): публичный конструктор без аргументов (используется так же в ZhMcuServer.init()).
+ *  - registCanInfoChangedListener(RegistManager.ICanInfoChangedListener) — подписка на СЫРЫЕ
+ *    CAN-кадры (каждый вызов notify(byte[]) — один кадр: bytes[0..1] = head-id (LSB,MSB),
+ *    payload начинается с индекса PARSER_START_INDEX=3). Разбор полей — свой (порт DataUtils),
+ *    т.к. готовый ElementData-кэш из ZHCanService нам не виден.
+ *  - setCanData(int moduleID, int index, int length, int what) — запись; "cmd" на стороне
+ *    диспетчера (IfcSender и т.п.) равен moduleID*100+index (проверено на константах:
+ *    Ifc moduleID=5, index=10 -> cmd=510=CMD_IFC_SpeedLimit). Семантика "length" в прослеженном
+ *    пути (BaseSender/IfcSender) не используется явно — передаём длину поля в битах по IfcInfo,
+ *    не проверено живьём.
+ *  - Скорость авто: head-id 608 (VehicleSpeedConsta.PARSER_HEAD_VehicleSpeed), бит 37 len1 —
+ *    флаг валидности, бит 40 len13 — значение; speed(км/ч) = raw*0.05625.
+ *  - Лимит скорости на приборке/HUD (IfcInfo.TSR_SpdLimit): module=5 (Ifc), index=10 (cmd 510).
+ *    Точная таблица raw->км/ч НЕ известна — нужен диагностический перебор на реальном ГУ.
+ *
+ * Как и HudOut: обычное /data-приложение без рута достаёт MCU-HAL (permissive SELinux),
+ * рут не требуется для самого вызова (только для диагностики/логов, если понадобится).
+ */
+public class CanBridge {
+
+    public static final String TAG = "GS8CanBridge";
+    private static final String CAN_PKG = "com.zhonghong.can";
+    private static final String CLS_CANPROXY = "android.zhonghong.mcuservice.CanProxy";
+    private static final String CLS_LISTENER = "android.zhonghong.mcuservice.RegistManager$ICanInfoChangedListener";
+
+    // IfcConst (module=5, cmd 500..599)
+    public static final int MODULE_IFC = 5;
+    public static final int INDEX_IFC_SPEED_LIMIT = 10;       // cmd 510 = CMD_IFC_SpeedLimit
+    public static final int INDEX_IFC_SPEED_LIMIT_TYPE = 11;  // cmd 511 = CMD_IFC_SpeedLimtValueType
+    public static final int INDEX_IFC_SPEED_LIMIT_UNIT = 12;  // cmd 512 = CMD_IFC_SpeedLimitUnit
+
+    // VehicleSpeedConsta
+    private static final int HEAD_VEHICLE_SPEED = 608;
+
+    public static volatile boolean available = false;     // CanProxy поднялся
+    public static volatile String  status = "не инициализирован";
+    public static volatile boolean listening = false;
+
+    public static volatile int   rxFrames = 0;             // всего CAN-кадров принято (notify)
+    public static volatile int   rxSpeedFrames = 0;        // из них — валидных кадров VehicleSpeed
+    public static volatile float speedKmh = -1f;           // -1 = нет данных
+    public static volatile long  speedMs = 0;              // SystemClock.elapsedRealtime() последнего валидного
+
+    public static volatile int    txCount = 0;
+    public static volatile String lastTxStatus = "";
+
+    private Object mProxy;
+    private Method mSetCanData, mRegist, mUnregist;
+    private Class<?> mListenerIface;
+    private ClassLoader mClassLoader;
+    private Object mListenerObj;
+
+    /** Есть ли на этом устройстве штатный ZHCanService (то есть это ГУ и CAN-доступ в принципе возможен). */
+    public static boolean hasCanService(Context ctx) {
+        try { ctx.getPackageManager().getPackageInfo(CAN_PKG, 0); return true; }
+        catch (Exception e) { return false; }
+    }
+
+    private static String resolveApkPath(Context ctx) {
+        try {
+            ApplicationInfo ai = ctx.getPackageManager().getApplicationInfo(CAN_PKG, 0);
+            if (ai.sourceDir != null && new File(ai.sourceDir).exists()) return ai.sourceDir;
+        } catch (Exception ignore) {}
+        String[] guesses = {
+                "/system/priv-app/ZHCanService/ZHCanService.apk",
+                "/system/app/ZHCanService/ZHCanService.apk",
+        };
+        for (String g : guesses) if (new File(g).exists()) return g;
+        return guesses[0];
+    }
+
+    /** Ленивая инициализация CanProxy. true — готов читать/писать. */
+    public synchronized boolean init(Context ctx) {
+        if (mProxy != null) return true;
+        try {
+            String apk = resolveApkPath(ctx);
+            DexClassLoader dcl = new DexClassLoader(apk,
+                    ctx.getApplicationContext().getCodeCacheDir().getAbsolutePath(), null,
+                    CanBridge.class.getClassLoader());
+            Class<?> cp = dcl.loadClass(CLS_CANPROXY);
+            mProxy = cp.getConstructor().newInstance();
+            mSetCanData = cp.getMethod("setCanData", int.class, int.class, int.class, int.class);
+            mListenerIface = dcl.loadClass(CLS_LISTENER);
+            mRegist = cp.getMethod("registCanInfoChangedListener", mListenerIface);
+            mUnregist = cp.getMethod("unregistCanInfoChangeListener", mListenerIface);
+            mClassLoader = dcl;
+            available = true;
+            status = "CanProxy готов (apk: " + apk + ")";
+            Dbg.log(TAG, status);
+            return true;
+        } catch (Throwable t) {
+            Throwable c = t.getCause() != null ? t.getCause() : t;
+            available = false;
+            status = "ошибка init: " + c;
+            Dbg.log(TAG, status);
+            return false;
+        }
+    }
+
+    /** Подписаться на сырые CAN-кадры (для чтения скорости и прочей диагностики). */
+    public synchronized boolean startListening(Context ctx) {
+        if (!init(ctx)) return false;
+        if (listening) return true;
+        try {
+            Object proxy = Proxy.newProxyInstance(mClassLoader, new Class<?>[]{mListenerIface},
+                    new InvocationHandler() {
+                        @Override public Object invoke(Object p, Method m, Object[] args) {
+                            if (args != null && args.length == 1 && args[0] instanceof byte[]
+                                    && "notify".equals(m.getName())) {
+                                onFrame((byte[]) args[0]);
+                            }
+                            return null;
+                        }
+                    });
+            mListenerObj = proxy;
+            mRegist.invoke(mProxy, proxy);
+            listening = true;
+            status = "слушаю CAN";
+            Dbg.log(TAG, status);
+            return true;
+        } catch (Throwable t) {
+            Throwable c = t.getCause() != null ? t.getCause() : t;
+            status = "ошибка regist: " + c;
+            Dbg.log(TAG, status);
+            return false;
+        }
+    }
+
+    public synchronized void stopListening() {
+        if (!listening || mProxy == null) return;
+        try { mUnregist.invoke(mProxy, mListenerObj); } catch (Throwable ignore) {}
+        listening = false;
+        status = "подписка остановлена";
+        Dbg.log(TAG, status);
+    }
+
+    private void onFrame(byte[] bytes) {
+        rxFrames++;
+        try {
+            if (bytes == null || bytes.length < 2) return;
+            int head = headId(bytes[0], bytes[1]);
+            if (head == HEAD_VEHICLE_SPEED) {
+                int vd = getIntByBit(bytes, 37, 1);
+                if (vd == 1) {
+                    int raw = getIntByBit(bytes, 40, 13);
+                    speedKmh = raw * 0.05625f;
+                    speedMs = SystemClock.elapsedRealtime();
+                    rxSpeedFrames++;
+                }
+            }
+        } catch (Throwable t) {
+            status = "ошибка парсинга кадра: " + t;
+        }
+    }
+
+    /** Запись произвольного CAN-значения через setCanData(moduleID, index, length, what). */
+    public synchronized boolean setRaw(Context ctx, int moduleID, int index, int length, int value) {
+        if (!init(ctx)) return false;
+        try {
+            Object res = mSetCanData.invoke(mProxy, moduleID, index, length, value);
+            txCount++;
+            boolean ok = (res instanceof Boolean) && (Boolean) res;
+            lastTxStatus = "setCanData(" + moduleID + "," + index + "," + length + "," + value + ") -> " + res;
+            Dbg.log(TAG, lastTxStatus);
+            return ok;
+        } catch (Throwable t) {
+            Throwable c = t.getCause() != null ? t.getCause() : t;
+            lastTxStatus = "ошибка setCanData: " + c;
+            Dbg.log(TAG, lastTxStatus);
+            return false;
+        }
+    }
+
+    /**
+     * Диагностика Task #17/#20: записать «сырое» значение в слот TSR_SpdLimit (module=5/Ifc,
+     * index=10 -> cmd 510). Длина поля по IfcInfo — 5 бит; передаём как есть, таблица
+     * raw->км/ч на кластере/HUD НЕ подтверждена — смотреть глазами на ГУ при переборе 0..31.
+     */
+    public boolean setTsrSpeedLimitRaw(Context ctx, int rawValue) {
+        return setRaw(ctx, MODULE_IFC, INDEX_IFC_SPEED_LIMIT, 5, rawValue);
+    }
+
+    // ------------------------------------------------------------------ DataUtils (порт один в один)
+
+    private static int headId(byte lowByte, byte highByte) {
+        return ((lowByte & 255) << 8) | (highByte & 255);
+    }
+
+    private static short toUnsigned(byte b) {
+        return (short) (b & 255);
+    }
+
+    private static short getShortByBits(byte b, int start, int len) {
+        if (start + len > 8 || len < 0) return (short) -1;
+        return (short) ((toUnsigned(b) >> start) & ((1 << len) - 1));
+    }
+
+    /** DataUtils.getLSB_BCAN_MatrixIntByBit — порт без изменений (лог убран). */
+    private static int getLSB_BCAN_MatrixIntByBit(byte[] bytes, int startByteOffset, int startByteIndex,
+                                                   int startBit, int len) {
+        int startByteIndex2 = startByteIndex + startByteOffset;
+        int startBit2 = startBit + (startByteOffset * 8);
+        int lastLen = ((startByteIndex2 + 1) * 8) - startBit2 - len;
+        if (lastLen > 0) {
+            int startBit3 = startBit2 - (startByteIndex2 * 8);
+            return getShortByBits(bytes[startByteIndex2], startBit3, len);
+        }
+        int firstBitStart = startBit2 - (startByteIndex2 * 8);
+        int firstByteLen = 8 - firstBitStart;
+        int firstByte = getShortByBits(bytes[startByteIndex2], firstBitStart, firstByteLen);
+        int value = 0 | firstByte;
+        int midByteCount = Math.abs(lastLen / 8);
+        int lastByteBitCount = Math.abs(lastLen % 8);
+        if (midByteCount > 0) {
+            for (int i = 0; i < midByteCount; i++) {
+                int midByteIndex = (startByteIndex2 - i) - 1;
+                int midByte = toUnsigned(bytes[midByteIndex]);
+                int off = (((midByteCount - 1) - i) * 8) + firstByteLen;
+                value |= midByte << off;
+            }
+        }
+        if (lastByteBitCount > 0) {
+            int lastByteIndex = (startByteIndex2 - midByteCount) - 1;
+            int lastOffset = (midByteCount * 8) + firstByteLen;
+            int lastByte = getShortByBits(bytes[lastByteIndex], 0, lastByteBitCount);
+            return value | (lastByte << lastOffset);
+        }
+        return value;
+    }
+
+    /** VehicleSpeedInfo.getIntByBit(bytes, startBit, len) — тот же порт, startByteOffset=PARSER_START_INDEX=3. */
+    private static int getIntByBit(byte[] bytes, int startBit, int len) {
+        int startByteIndex = startBit / 8;
+        return getLSB_BCAN_MatrixIntByBit(bytes, 3, startByteIndex, startBit, len);
+    }
+}
