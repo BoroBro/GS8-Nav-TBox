@@ -32,7 +32,11 @@ public class ScreenNavReader {
 
     private static volatile boolean running = false;
     private static Thread thread;
-    private static long intervalMs = 500;
+    private static long intervalMs = 500;          // период на ходу
+    private static final long INTERVAL_STOPPED_MS = 3000; // период, когда машина стоит (экономим CPU/тепло)
+    private static final float STOP_SPD_MS = 0.4f;         // порог "стоим", м/с (~1.4 км/ч)
+    private static final long  STOP_HOLD_MS = 3000;        // держим скорость=0 это время, прежде чем сбавить темп
+    private static volatile long mMovingSinceMs = 0;       // когда в последний раз видели движение (0 = давно)
 
     // шаблоны (грузятся один раз из assets/nav_templates)
     private static List<NavVision.Tmpl> arrows, lanes;
@@ -60,9 +64,34 @@ public class ScreenNavReader {
 
     public static boolean isRunning() { return running; }
 
+    /**
+     * Снимок экрана (screencap под root) — самая тяжёлая операция в приложении (процесс su+screencap,
+     * декодирование PNG, разбор кадра шаблонами) и, судя по нагреву бокса (~75°), основной источник
+     * постоянной загрузки CPU. Пока машина реально стоит, манёвр физически не может поменяться
+     * (дистанция не убывает) — сканировать в это время с той же частотой, что и на ходу, смысла нет.
+     * Поэтому при устойчивом нуле скорости снижаем частоту в разы; как только поехали — сразу назад.
+     */
+    private static long effectiveIntervalMs() {
+        float spd = BridgeService.CAR_SPD;               // м/с, на боксе обновляется из GB2-пакетов ГУ; -1 = нет данных
+        long now = SystemClock.elapsedRealtime();
+        long pktAge = (BridgeService.LAST_PKT_MS == 0) ? Long.MAX_VALUE : (now - BridgeService.LAST_PKT_MS);
+        boolean haveFreshSpeed = spd >= 0f && pktAge < 3000;
+        if (!haveFreshSpeed || spd > STOP_SPD_MS) {
+            // нет свежих данных о скорости (например, оборвалась связь с ГУ) — не рискуем, сканируем быстро;
+            // либо реально едем — тоже быстро.
+            mMovingSinceMs = now;
+            return intervalMs;
+        }
+        // сюда попадаем только когда точно знаем: скорость свежая и около нуля
+        if (mMovingSinceMs == 0) mMovingSinceMs = now;
+        boolean longStopped = (now - mMovingSinceMs) > STOP_HOLD_MS;
+        return longStopped ? INTERVAL_STOPPED_MS : intervalMs;
+    }
+
     private static void loop() {
         while (running) {
             long t0 = SystemClock.elapsedRealtime();
+            long curInterval = effectiveIntervalMs();
             try {
                 Bitmap bm = grabScreen();
                 if (bm != null) {
@@ -99,7 +128,7 @@ public class ScreenNavReader {
             }
             long dt = SystemClock.elapsedRealtime() - t0;
             lastProcMs = dt;
-            long sleep = intervalMs - dt;
+            long sleep = curInterval - dt;
             if (sleep > 40) { try { Thread.sleep(sleep); } catch (InterruptedException e) { return; } }
         }
     }

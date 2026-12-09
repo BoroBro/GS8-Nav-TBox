@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.14)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.15)");
         title.setTextSize(18);
         root.addView(title);
 
