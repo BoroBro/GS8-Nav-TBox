@@ -226,7 +226,16 @@ public class BridgeService extends Service {
         mHt = new HandlerThread("navtbox-engine"); mHt.start();
         mH = new Handler(mHt.getLooper());
         createChannel();
-        try { registerReceiver(mNavRx, new IntentFilter(ACT_NAV)); } catch (Exception e) { Log.w(TAG, "reg nav: " + e); }
+        try {
+            IntentFilter navF = new IntentFilter(ACT_NAV);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // HUR broadcasts come from another app, so this receiver must be exported
+                // on Android 13+ or registerReceiver() throws SecurityException.
+                registerReceiver(mNavRx, navF, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(mNavRx, navF);
+            }
+        } catch (Exception e) { Log.w(TAG, "reg nav: " + e); }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
