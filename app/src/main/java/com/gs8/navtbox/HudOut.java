@@ -73,12 +73,12 @@ public class HudOut {
             mRoad.invoke(mBus, 0);
             if (distMeters >= 0) {
                 mUnit.invoke(mBus, distMeters <= 1000 ? 1 : 2);
-                mDist.invoke(mBus, distMeters);
+                mDist.invoke(mBus, scaledDist(distMeters));
             }
             if (tbt > 0) mIcon.invoke(mBus, tbt);
             if (destMeters >= 0 && mDestDist != null) {
                 if (mDestUnit != null) mDestUnit.invoke(mBus, destMeters <= 1000 ? 1 : 2);
-                mDestDist.invoke(mBus, destMeters);
+                mDestDist.invoke(mBus, scaledDist(destMeters));
             }
             mNavOn = true;
             sent++;
@@ -87,6 +87,16 @@ public class HudOut {
             Log.w(TAG, "show", t);
             status = "ошибка show: " + t;
         }
+    }
+
+    /**
+     * Приборка показывает километры с 2 знаками после запятой (напр. "1,29 км"), но ожидает
+     * значение в сотых долях км (т.е. 1.29 км нужно передать как 129, а не как 1290 м).
+     * Баг был: слали сырые метры даже в режиме км -> на экране "12,9 км" вместо "1,29 км" (x10).
+     * В режиме "метры" (<=1000) MeterController ожидает именно метры — не трогаем.
+     */
+    private static int scaledDist(int meters) {
+        return meters <= 1000 ? meters : Math.round(meters / 10f);
     }
 
     /** Погасить вывод (ведение завершено). */

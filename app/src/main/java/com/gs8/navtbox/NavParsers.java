@@ -133,8 +133,9 @@ public final class NavParsers {
         if (raw == null) return TBT_UNKNOWN;
         String s = raw.toLowerCase(java.util.Locale.ROOT);
 
-        // прибытие / финиш
-        if (has(s, "прибыл", "прибуд", "финиш", "назначени", "arrive", "destination", "finish"))
+        // прибытие / финиш (расширено: Yango не всегда использует одни и те же формулировки)
+        if (has(s, "прибыл", "прибуд", "финиш", "назначени", "конечн", "конец маршрут",
+                "вы на месте", "точка маршрута", "arrive", "destination", "finish", "endpoint", "you have arrived"))
             return TBT_DESTINATION;
 
         // разворот

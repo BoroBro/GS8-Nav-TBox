@@ -73,7 +73,7 @@ public class BridgeService extends Service {
     private static final float ACC_MAX     = 25f;
     private static final int   MIN_SATS    = 4;
     private static final long  EVAL_MS     = 1000;
-    private static final long  NAV_TICK_MS  = 500;   // период отрисовки HUD (экстраполяция)
+    private static final long  NAV_TICK_MS  = 200;   // период отрисовки HUD (экстраполяция) + досылки CAN-скорости
     private static final int   UP_STREAK   = 2;
     private static final int   DOWN_STREAK = 3;
     private static final long  EXTRA_MS     = 200;   // шаг подстановки (5 Гц)
@@ -588,7 +588,12 @@ public class BridgeService extends Service {
             } else {
                 effSpd = Math.max(rawSpd, 0f);
             }
-            if (mSpdEma < 0f) mSpdEma = effSpd;
+            if (!SMOOTH) {
+                // пользователь явно выключил сглаживание (smooth_lvl=0) — раньше это не распространялось
+                // на скорость, идущую в Yango (отдельный жёстко зашитый EMA ниже), что и давало запаздывание
+                // манёвров при выключенном тумблере. Теперь отключаем полностью, без компромиссов.
+                mSpdEma = effSpd;
+            } else if (mSpdEma < 0f) mSpdEma = effSpd;
             else mSpdEma = (effSpd <= 0f) ? effSpd : (0.5f * mSpdEma + 0.5f * effSpd); // сглаживание
             effSpd = mSpdEma;
             if (effSpd > 0.5f) { mLastGoodSpd = effSpd; mLastGoodSpdRt = nowRt; }
@@ -932,13 +937,15 @@ public class BridgeService extends Service {
                     mHudOut.showManeuver(BNAV_TBT, d, dest);
                     mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
                     mFinishLatchUntil = 0;
-                    if (BNAV_TBT == NavParsers.TBT_DESTINATION || (d >= 0 && d <= 60))
+                    // «Замок финиша» взводим ТОЛЬКО по явному типу манёвра «вы прибыли» от навигатора,
+                    // а не по дистанции до следующего поворота (та регулярно бывает <60м на любом повороте
+                    // и ложно срабатывала на кратковременных провалах CV/UDP — баг с миганием «финиш»).
+                    if (BNAV_TBT == NavParsers.TBT_DESTINATION)
                         mFinishLatchUntil = now + FINISH_HOLD_S * 1000L;
                     if (TTS_ON && mTts != null) mTts.announce(BNAV_TBT, d);
                 } else {
-                    boolean arrived = (mLastTbt == NavParsers.TBT_DESTINATION)
-                            || (mLastDist >= 0 && mLastDist <= 80);
-                    if (arrived && mFinishLatchUntil == 0 && (mLastTbt != 0 || mLastDist >= 0))
+                    boolean arrived = (mLastTbt == NavParsers.TBT_DESTINATION);
+                    if (arrived && mFinishLatchUntil == 0)
                         mFinishLatchUntil = now + FINISH_HOLD_S * 1000L;
                     if (mFinishLatchUntil > now) {
                         mHudOut.showManeuver(NavParsers.TBT_DESTINATION, 0, mLastDest);
@@ -950,7 +957,7 @@ public class BridgeService extends Service {
                 }
             }
         } catch (Exception ignore) {}
-        if (++mDiagTickN % 4 == 0) sendDiag();        // каждые ~2с шлём свой журнал второму устройству
+        if (++mDiagTickN % 10 == 0) sendDiag();       // каждые ~2с шлём свой журнал второму устройству (тик теперь 200мс)
         if (mNavTickOn) mH.postDelayed(this, NAV_TICK_MS);
     }};
 
@@ -1110,8 +1117,31 @@ public class BridgeService extends Service {
         } catch (Exception ignore) {}
     }
 
+    private int mLastLogTbt = Integer.MIN_VALUE;
+    private int mLastLogDist = Integer.MIN_VALUE;
+
+    /**
+     * Диагностика по просьбе: логируем сырой манёвр (как его реально отдал источник —
+     * CV/уведомление/хост) только при смене типа манёвра или заметном скачке дистанции,
+     * чтобы поймать несовпадения вида "Yango: финиш 20м" / "HUD: налево 20м" и разобраться
+     * с задержкой обновления BNAV_DIST, не заливая logcat на каждый тик.
+     */
+    private void logManeuverIfChanged(NavParsers.NavManeuver m) {
+        boolean tbtChanged = m.tbt != mLastLogTbt;
+        boolean distJumped = mLastLogDist == Integer.MIN_VALUE
+                || Math.abs(m.distMeters - mLastLogDist) >= 30;
+        if (tbtChanged || distJumped) {
+            Log.i(TAG, "manRaw: src=" + m.sourcePkg + "/" + m.profile
+                    + " tbt=" + m.tbt + " dist=" + m.distMeters
+                    + " remain=" + m.remaining + " text=\"" + m.maneuverText + "\"");
+            mLastLogTbt = m.tbt;
+            mLastLogDist = m.distMeters;
+        }
+    }
+
     private void sendNav(NavParsers.NavManeuver m) {
         try {
+            logManeuverIfChanged(m);
             int dest = NavParsers.parseDistance(m.remaining);
             String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d,%.1f",
                     m.tbt, m.distMeters, dest, m.navigating ? 1 : 0, CAR_SPD > 0 ? CAR_SPD : 0f);

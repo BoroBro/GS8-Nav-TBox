@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.12)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v2.14)");
         title.setTextSize(18);
         root.addView(title);
 
@@ -474,7 +474,9 @@ public class MainActivity extends Activity {
 
         sb.append("\n—— CAN (ГУ) ——\n");
         sb.append("ZHCanService: ").append(CanBridge.hasCanService(this) ? "есть \u2713" : "нет (это бокс)")
-          .append("   источник скорости: ").append(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")).append('\n');
+          .append("   источник скорости: ")
+          .append(HudOut.hasMeter(this) ? mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS") : "н/д (это поле только на ГУ)")
+          .append('\n');
         sb.append(CanBridge.status).append('\n');
         sb.append("кадров CAN: всего ").append(CanBridge.rxFrames)
           .append("  VehicleSpeed ").append(CanBridge.rxSpeedFrames).append('\n');
