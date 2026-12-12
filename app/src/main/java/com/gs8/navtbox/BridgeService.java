@@ -796,6 +796,16 @@ public class BridgeService extends Service {
         c.setAccuracy(b.hasAccuracy() ? b.getAccuracy() : 5f);
         c.setTime(System.currentTimeMillis());
         c.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        // Настоящий GNSS-фикс всегда несёт точность скорости/курса и число спутников. Часть приложений
+        // (и GMS fused) считает скорость недостоверной и отбрасывает её, если этих полей нет.
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (b.hasSpeed())   c.setSpeedAccuracyMetersPerSecond(0.5f);   // скорость от CAN/ГУ — точная
+            if (b.hasBearing()) c.setBearingAccuracyDegrees(5f);
+            if (b.hasAltitude()) c.setVerticalAccuracyMeters(5f);
+        }
+        Bundle ex = new Bundle();
+        ex.putInt("satellites", CAR_SATS > 0 ? CAR_SATS : 12);
+        c.setExtras(ex);
         return c;
     }
 
