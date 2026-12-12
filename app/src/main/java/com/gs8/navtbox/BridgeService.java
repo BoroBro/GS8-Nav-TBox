@@ -53,6 +53,7 @@ public class BridgeService extends Service {
     public static final String K_SINK   = "sink_on";
     public static final String K_PEER   = "peer_ip";
     public static final String K_OFFSET = "test_offset";
+    public static final String K_SPD_CORR = "spd_corr_kmh";   // поправка скорости на боксе, км/ч
     public static final String K_DIST_OFS = "hud_dist_ofs";   // поправка дистанции на HUD, м (например -30)
     public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
@@ -104,6 +105,7 @@ public class BridgeService extends Service {
     public static volatile double  CAR_LAT = 0, CAR_LON = 0;
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
+    public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
     public static volatile int     HUD_DIST_OFS = 0;   // м; применяется к близким манёврам (<=300 м полностью, до 600 м плавно)
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
@@ -257,6 +259,7 @@ public class BridgeService extends Service {
         autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
+        SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
@@ -603,6 +606,7 @@ public class BridgeService extends Service {
             } else if (mSpdEma < 0f) mSpdEma = effSpd;
             else mSpdEma = (effSpd <= 0f) ? effSpd : (0.5f * mSpdEma + 0.5f * effSpd); // сглаживание
             effSpd = mSpdEma;
+            if (effSpd > 0.5f && SPD_CORR_KMH != 0) effSpd = Math.max(0f, effSpd + SPD_CORR_KMH / 3.6f);   // поправка пользователя
             if (effSpd > 0.5f) { mLastGoodSpd = effSpd; mLastGoodSpdRt = nowRt; }
             CAR_SPD = effSpd;
             loc.setSpeed(effSpd);

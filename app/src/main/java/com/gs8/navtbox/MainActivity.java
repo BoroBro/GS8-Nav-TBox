@@ -133,6 +133,13 @@ public class MainActivity extends Activity {
             BridgeService.TEST_OFFSET = on;
             apply(); toast(on ? "Сдвиг +1 км ВКЛ" : "Сдвиг выкл");
         }});
+        addBtn(boxBox, "Поправка скорости (бокс), км/ч: -5 … +10", new View.OnClickListener() { public void onClick(View v) {
+            int cur = mPrefs.getInt(BridgeService.K_SPD_CORR, 0);
+            int next = cur >= 10 ? -5 : cur + 1;
+            mPrefs.edit().putInt(BridgeService.K_SPD_CORR, next).apply();
+            BridgeService.SPD_CORR_KMH = next;
+            toast("Поправка скорости: " + (next > 0 ? "+" : "") + next + " км/ч"); render();
+        }});
         addBtn(boxBox, "Сглаживание: выкл / мягкое / среднее / полное", new View.OnClickListener() { public void onClick(View v) {
             int lvl = (mPrefs.getInt(BridgeService.K_SMOOTH_LVL, 2) + 1) % 4;
             mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, lvl).apply();
@@ -430,6 +437,7 @@ public class MainActivity extends Activity {
               .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
               .append(", точн ").append(BridgeService.CAR_ACC < 0 ? "—" : (String.format(Locale.US, "%.1f", BridgeService.CAR_ACC) + " м"))
               .append(", спутн ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS)).append('\n');
+            sb.append("поправка скорости: ").append(BridgeService.SPD_CORR_KMH).append(" км/ч\n");
             sb.append("поправка дистанции HUD: ").append(BridgeService.HUD_DIST_OFS).append(" м\n");
             sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))
               .append(", подстановок ").append(BridgeService.INJECTED).append('\n');
