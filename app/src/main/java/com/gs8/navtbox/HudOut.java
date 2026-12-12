@@ -77,25 +77,17 @@ public class HudOut {
         return v;   // >1 км уже округлено до 10 м в scaledDist
     }
 
-    // близкий манёвр: ниже порога holdBelowM по данным Yango ГУ сама ведёт отсчёт — дистанцию больше не трогаем
-    /** Порог, м: 0 = выкл, 200 / 1000 — ниже него шлём дистанцию один раз и ждём смены манёвра (тест). */
-    public static volatile int holdBelowM = 0;   // по умолчанию выкл: при развороте на 200 м приборка сама не считала
-    private boolean mNearHold = false;
-    private int mHoldTbt = -1;
     private long mZeroSinceMs = 0;
     private int mIconShown = 0;   // последняя реально отправленная иконка (не сбрасывается keep-alive)
 
     /** Нарисовать манёвр. distMeters<0 — только статус/иконка. destMeters<0 — не трогаем.
-     *  srcMeters — дистанция «как есть» от Yango (без нашей экстраполяции и поправки), для режима «ниже 200 м».
      *  Вызывается часто, но в CAN уходит только изменившееся (см. mLast*Sent). Единицы всегда уходят
      *  вместе со значением дистанции: приборка/HUD, судя по замерам, трактуют значение по последним единицам. */
-    public synchronized void showManeuver(int tbt, int distMeters, int destMeters, int srcMeters) {
+    public synchronized void showManeuver(int tbt, int distMeters, int destMeters) {
         if (mBus == null) return;
         try {
             long now = android.os.SystemClock.elapsedRealtime();
             boolean full = !mNavOn || (now - mLastFullMs) >= KEEPALIVE_MS;
-            if (mNearHold && tbt != mHoldTbt) mNearHold = false;   // новый манёвр
-            if (holdBelowM <= 0 || srcMeters > holdBelowM + 60) mNearHold = false;   // гистерезис +60 м: снова обновляем, если дистанция выросла
             if (full) {
                 mSt.invoke(mBus, 3);             // навигация идёт
                 mRoad.invoke(mBus, 0);
@@ -104,15 +96,13 @@ public class HudOut {
                 mLastUnitSent = -1; mLastDestUnitSent = -1;
             }
             int writes = 0;
-            boolean hold = holdBelowM > 0 && mNearHold && srcMeters >= 0 && srcMeters <= holdBelowM + 60;
-            if (distMeters >= 0 && !hold) {
+            if (distMeters >= 0) {
                 int unit = distMeters <= 1000 ? 1 : 2;
                 int val = quant(scaledDist(distMeters));
                 if (unit != mLastUnitSent || val != mLastDistSent) {
                     mUnit.invoke(mBus, unit); mDist.invoke(mBus, val);   // всегда парой
                     mLastUnitSent = unit; mLastDistSent = val; writes++;
                 }
-                if (holdBelowM > 0 && srcMeters >= 0 && srcMeters <= holdBelowM) { mNearHold = true; mHoldTbt = tbt; }   // отправили ближнее значение — дальше ГУ считает сама
             }
             // иконка: как у штатной «Карты», неизвестный манёвр (tbt=0) тоже отправляем — иначе остаётся
             // иконка прошлого манёвра (глюк: после разворота висел разворот). Ноль от CV может мигать,
@@ -136,17 +126,12 @@ public class HudOut {
                 sent++;
                 status = "манёвр: tbt=" + tbt + " " + distMeters + "м -> unit="
                         + (distMeters <= 1000 ? 1 : 2) + " val=" + scaledDist(distMeters)
-                        + (hold ? " [ГУ считает сама]" : "") + " (отправок " + sent + ")";
+                        + " (отправок " + sent + ")";
             }
         } catch (Throwable t) {
             Log.w(TAG, "show", t);
             status = "ошибка show: " + t;
         }
-    }
-
-    /** Совместимость: без исходной дистанции Yango режим «ниже 200 м» не включается. */
-    public synchronized void showManeuver(int tbt, int distMeters, int destMeters) {
-        showManeuver(tbt, distMeters, destMeters, -1);
     }
 
     /** ТЕСТ шкалы: отправить конкретную пару (единицы, значение) в поле дистанции манёвра. */

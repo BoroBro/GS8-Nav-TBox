@@ -54,8 +54,6 @@ public class BridgeService extends Service {
     public static final String K_PEER   = "peer_ip";
     public static final String K_OFFSET = "test_offset";
     public static final String K_SPD_CORR = "spd_corr_kmh";   // поправка скорости на боксе, км/ч
-    public static final String K_HOLD_M = "hud_hold_m";   // порог «слать один раз», м (0 выкл)
-    public static final String K_EXTRAP = "hud_extrap";   // экстраполяция дистанции на ГУ между пакетами бокса
     public static final String K_DIST_OFS = "hud_dist_ofs";   // поправка дистанции на HUD, м (например -30)
     public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
@@ -108,8 +106,7 @@ public class BridgeService extends Service {
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
     public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
-    public static volatile boolean HUD_EXTRAP = false;   // по умолчанию выкл: HUD показывает ровно то, что даёт Yango
-    public static volatile int     HUD_DIST_OFS = 0;   // м; применяется только на последних 100 м до манёвра
+    public static volatile int     HUD_DIST_OFS = 0;   // м; прибавляется к дистанции при входе в ближний режим (<=200 м до манёвра)
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
     public static volatile int     INJECTED = 0;        // сколько подстановок сделано
@@ -262,9 +259,7 @@ public class BridgeService extends Service {
         autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
-        HUD_EXTRAP = mPrefs.getBoolean(K_EXTRAP, false);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
-        HudOut.holdBelowM = mPrefs.getInt(K_HOLD_M, 0);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
@@ -922,23 +917,44 @@ public class BridgeService extends Service {
         if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, NAV_TICK_MS); }
     }
 
-    /** Поправка дистанции для HUD (например −30 м): Yango показывает «100 м», а поворот реально раньше.
-     *  Действует только на последних 100 м; дальше показываем как у Yango. Ниже нуля не уходит. */
-    private static int applyDistOfs(int d) {
-        int ofs = HUD_DIST_OFS;
-        if (ofs == 0 || d < 0 || d > 100) return d;
-        return Math.max(0, d + ofs);
+    // ---- ближний режим (<=200 м до манёвра): дистанцию на HUD считаем сами по скорости машины ----
+    private static final int NEAR_ENTER_M = 200;     // вход: Yango показал <=200 м
+    private static final int NEAR_EXIT_M  = 260;     // выход: Yango снова показывает >260 м (новый манёвр)
+    private static final int NEAR_RESYNC_M = 80;     // страховка: расхождение со счётом больше 80 м -> верим Yango
+    private boolean mNear = false;
+    private int     mNearTbt = 0;
+    private float   mNearEst = 0f;                   // наша оценка дистанции до манёвра, м (с поправкой)
+    private long    mNearLastMs = 0;
+
+    /** Скорость машины, м/с: CAN ГУ (свежая) или скорость из пакета бокса; <0 — нет данных. */
+    private float nearSpeedMs() {
+        long now = SystemClock.elapsedRealtime();
+        if (CanBridge.speedKmh >= 0 && (now - CanBridge.speedMs) < 1500) return CanBridge.speedKmh / 3.6f;
+        if (BNAV_SPD >= 0f) return BNAV_SPD;
+        return -1f;
     }
 
-    // база экстраполяции дистанции HUD (см. mNavTick)
-    private int mExtBaseDist = -1, mExtBaseDest = -1, mExtBaseTbt = 0;
-    private long mExtBaseMs = -1;
-
-    /** Оценка дистанции «сейчас» по базе и скорости; >1 км не трогаем. */
-    private int extrapolate(int base, long baseMs, long now) {
-        if (!HUD_EXTRAP || base < 0 || base > 1000 || BNAV_SPD <= 0.5f || baseMs <= 0) return base;
-        int moved = Math.round(BNAV_SPD * ((now - baseMs) / 1000f));
-        return Math.max(0, base - moved);
+    /**
+     * Дистанция для HUD. Дальше 200 м — ровно то, что даёт Yango. Ближе 200 м — своё уменьшение по скорости:
+     * при входе берём Yango + поправка из настроек (например 200 − 30 = 170), дальше вычитаем пройденный путь
+     * (на светофоре скорость 0 — дистанция стоит), следим у Yango только за сменой манёвра.
+     */
+    private int hudDistance(int srcD, int tbt, long now) {
+        if (srcD < 0) { mNear = false; return srcD; }
+        if (mNear) {
+            float dt = (now - mNearLastMs) / 1000f; mNearLastMs = now;
+            float v = nearSpeedMs();
+            if (v > 0.3f && dt > 0f && dt < 2f) mNearEst = Math.max(0f, mNearEst - v * dt);
+            boolean newManeuver = (tbt > 0 && mNearTbt > 0 && tbt != mNearTbt) || srcD > NEAR_EXIT_M;
+            if (newManeuver) mNear = false;
+            else if (Math.abs((srcD + HUD_DIST_OFS) - mNearEst) > NEAR_RESYNC_M) mNearEst = Math.max(0, srcD + HUD_DIST_OFS);
+        }
+        if (!mNear && srcD <= NEAR_ENTER_M) {
+            mNear = true; mNearTbt = tbt; mNearLastMs = now;
+            mNearEst = Math.max(0, srcD + HUD_DIST_OFS);
+        }
+        if (mNear && mNearTbt == 0 && tbt > 0) mNearTbt = tbt;
+        return mNear ? Math.round(mNearEst) : srcD;
     }
 
     private final Runnable mNavTick = new Runnable() { public void run() {
@@ -963,21 +979,9 @@ public class BridgeService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (now - BNAV_MS);
                 if (age < 4000) {
-                    // Дистанция от бокса приходит раз в ~3 с. Между пакетами считаем сами по скорости, но:
-                    //  - на дистанциях >1 км не экстраполируем (там верим Yango, иначе 9000 -> 8999);
-                    //  - новый пакет, расходящийся с нашей оценкой меньше чем на 30 м, не применяем —
-                    //    иначе дистанция дёргается назад и сбивает отсчёт приборки.
-                    if (BNAV_MS != mExtBaseMs) {
-                        int est = extrapolate(mExtBaseDist, mExtBaseMs, now);
-                        boolean close = mExtBaseDist >= 0 && BNAV_DIST >= 0 && BNAV_DIST <= 1000
-                                && BNAV_TBT == mExtBaseTbt && Math.abs(BNAV_DIST - est) < 30;
-                        if (!close) { mExtBaseDist = BNAV_DIST; mExtBaseDest = BNAV_DEST; mExtBaseTbt = BNAV_TBT; mExtBaseMs = BNAV_MS; }
-                        else { mExtBaseDist = est; mExtBaseDest = extrapolate(mExtBaseDest, mExtBaseMs, now); mExtBaseMs = now; mExtBaseTbt = BNAV_TBT; }
-                    }
-                    int d = extrapolate(mExtBaseDist, mExtBaseMs, now);
-                    d = applyDistOfs(d);
-                    int dest = extrapolate(mExtBaseDest, mExtBaseMs, now);
-                    mHudOut.showManeuver(BNAV_TBT, d, dest, BNAV_DIST);
+                    int d = hudDistance(BNAV_DIST, BNAV_TBT, now);
+                    int dest = BNAV_DEST;
+                    mHudOut.showManeuver(BNAV_TBT, d, dest);
                     mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
                     mFinishLatchUntil = 0;
                     // «Замок финиша» взводим ТОЛЬКО по явному типу манёвра «вы прибыли» от навигатора,
@@ -994,7 +998,7 @@ public class BridgeService extends Service {
                         mHudOut.showManeuver(NavParsers.TBT_DESTINATION, 0, mLastDest);
                         if (TTS_ON && mTts != null) mTts.announce(NavParsers.TBT_DESTINATION, 0);
                     } else {
-                        mHudOut.clear();
+                        mHudOut.clear(); mNear = false;
                         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
                     }
                 }

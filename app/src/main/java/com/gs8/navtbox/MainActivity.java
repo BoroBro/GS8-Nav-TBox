@@ -202,7 +202,7 @@ public class MainActivity extends Activity {
             toast(on ? "Вывод на HUD включён" : "Вывод на HUD выключен");
             render();
         }});
-        addBtn(guBox, "Поправка дистанции HUD (м): 0 / -10 … -60 / +10 … +30", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(guBox, "Поправка дистанции HUD (м), берётся при входе в последние 200 м: 0 / -10 … -60 / +10 … +30", new View.OnClickListener() { public void onClick(View v) {
             final int[] steps = {0, -10, -20, -30, -40, -50, -60, 10, 20, 30};
             int cur = mPrefs.getInt(BridgeService.K_DIST_OFS, 0), idx = 0;
             for (int i = 0; i < steps.length; i++) if (steps[i] == cur) idx = i;
@@ -220,19 +220,6 @@ public class MainActivity extends Activity {
             int[] p = t[mTestIdx % t.length]; mTestIdx++;
             String r = mTestHud.testDist(p[0], p[1]);
             toast(r); mStatus.append("\n" + r);
-        }});
-        addBtn(guBox, "HUD: не слать дистанцию ниже порога: выкл / 200 м / 1000 м", new View.OnClickListener() { public void onClick(View v) {
-            int cur = mPrefs.getInt(BridgeService.K_HOLD_M, 0);
-            int next = cur == 0 ? 200 : (cur == 200 ? 1000 : 0);
-            mPrefs.edit().putInt(BridgeService.K_HOLD_M, next).apply();
-            HudOut.holdBelowM = next;
-            toast(next == 0 ? "Порог выкл: шлём дистанцию как раньше" : "Ниже " + next + " м шлём один раз до смены манёвра"); render();
-        }});
-        addBtn(guBox, "HUD: экстраполяция дистанции между пакетами (вкл/выкл)", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_EXTRAP, false);
-            mPrefs.edit().putBoolean(BridgeService.K_EXTRAP, on).apply();
-            BridgeService.HUD_EXTRAP = on;
-            toast(on ? "Экстраполяция ВКЛ (считаем дистанцию сами между пакетами)" : "Экстраполяция выкл: HUD = данные Yango"); render();
         }});
         addBtn(guBox, "Скорость (ГУ): GPS / Авто(CAN)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS");
@@ -460,8 +447,6 @@ public class MainActivity extends Activity {
               .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
               .append(", точн ").append(BridgeService.CAR_ACC < 0 ? "—" : (String.format(Locale.US, "%.1f", BridgeService.CAR_ACC) + " м"))
               .append(", спутн ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS)).append('\n');
-            sb.append("экстраполяция дистанции: ").append(BridgeService.HUD_EXTRAP ? "вкл" : "выкл").append("\n");
-            sb.append("не слать ниже: ").append(HudOut.holdBelowM).append(" м\n");
             sb.append("поправка скорости: ").append(BridgeService.SPD_CORR_KMH).append(" км/ч\n");
             sb.append("поправка дистанции HUD: ").append(BridgeService.HUD_DIST_OFS).append(" м\n");
             sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))
