@@ -920,7 +920,6 @@ public class BridgeService extends Service {
     // ---- ближний режим (<=200 м до манёвра): дистанцию на HUD считаем сами по скорости машины ----
     private static final int NEAR_ENTER_M = 200;     // вход: Yango показал <=200 м
     private static final int NEAR_EXIT_M  = 260;     // выход: Yango снова показывает >260 м (новый манёвр)
-    private static final int NEAR_RESYNC_M = 80;     // страховка: расхождение со счётом больше 80 м -> верим Yango
     private boolean mNear = false;
     private int     mNearTbt = 0;
     private float   mNearEst = 0f;                   // наша оценка дистанции до манёвра, м (с поправкой)
@@ -937,7 +936,7 @@ public class BridgeService extends Service {
     /**
      * Дистанция для HUD. Дальше 200 м — ровно то, что даёт Yango. Ближе 200 м — своё уменьшение по скорости:
      * при входе берём Yango + поправка из настроек (например 200 − 30 = 170), дальше вычитаем пройденный путь
-     * (на светофоре скорость 0 — дистанция стоит), следим у Yango только за сменой манёвра.
+     * (на светофоре скорость 0 — дистанция стоит), следим у Yango только за сменой манёвра (без подстраховок: считаем сами).
      */
     private int hudDistance(int srcD, int tbt, long now) {
         if (srcD < 0) { mNear = false; return srcD; }
@@ -947,7 +946,6 @@ public class BridgeService extends Service {
             if (v > 0.3f && dt > 0f && dt < 2f) mNearEst = Math.max(0f, mNearEst - v * dt);
             boolean newManeuver = (tbt > 0 && mNearTbt > 0 && tbt != mNearTbt) || srcD > NEAR_EXIT_M;
             if (newManeuver) mNear = false;
-            else if (Math.abs((srcD + HUD_DIST_OFS) - mNearEst) > NEAR_RESYNC_M) mNearEst = Math.max(0, srcD + HUD_DIST_OFS);
         }
         if (!mNear && srcD <= NEAR_ENTER_M) {
             mNear = true; mNearTbt = tbt; mNearLastMs = now;
