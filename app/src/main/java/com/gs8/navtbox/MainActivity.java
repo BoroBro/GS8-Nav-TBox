@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
 
         TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v2.16)");
+        title.setText("GS8-Nav-TBox — GPS Bridge (v" + appVersion() + ")");
         title.setTextSize(18);
         root.addView(title);
 
@@ -133,6 +133,13 @@ public class MainActivity extends Activity {
             BridgeService.TEST_OFFSET = on;
             apply(); toast(on ? "Сдвиг +1 км ВКЛ" : "Сдвиг выкл");
         }});
+        addBtn(boxBox, "Поправка скорости (бокс), км/ч: -5 … +10", new View.OnClickListener() { public void onClick(View v) {
+            int cur = mPrefs.getInt(BridgeService.K_SPD_CORR, 0);
+            int next = cur >= 10 ? -5 : cur + 1;
+            mPrefs.edit().putInt(BridgeService.K_SPD_CORR, next).apply();
+            BridgeService.SPD_CORR_KMH = next;
+            toast("Поправка скорости: " + (next > 0 ? "+" : "") + next + " км/ч"); render();
+        }});
         addBtn(boxBox, "Сглаживание: выкл / мягкое / среднее / полное", new View.OnClickListener() { public void onClick(View v) {
             int lvl = (mPrefs.getInt(BridgeService.K_SMOOTH_LVL, 2) + 1) % 4;
             mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, lvl).apply();
@@ -194,6 +201,39 @@ public class MainActivity extends Activity {
             apply();
             toast(on ? "Вывод на HUD включён" : "Вывод на HUD выключен");
             render();
+        }});
+        // Поправка дистанции HUD: удобный степпер «−10 / значение / +10» (берётся при входе в последние 200 м)
+        TextView ofsTitle = new TextView(this);
+        ofsTitle.setText("Поправка дистанции HUD, м (при входе в последние 200 м: Yango 200 − 30 = 170):");
+        guBox.addView(ofsTitle);
+        LinearLayout ofsRow = new LinearLayout(this);
+        ofsRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView ofsVal = new TextView(this);
+        ofsVal.setTextSize(20); ofsVal.setGravity(android.view.Gravity.CENTER);
+        ofsVal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final int[] ofs = { mPrefs.getInt(BridgeService.K_DIST_OFS, 0) };
+        ofsVal.setText((ofs[0] > 0 ? "+" : "") + ofs[0] + " м");
+        View.OnClickListener ofsStep = new View.OnClickListener() { public void onClick(View v) {
+            int d = "minus".equals(v.getTag()) ? -10 : 10;
+            ofs[0] = Math.max(-150, Math.min(100, ofs[0] + d));
+            mPrefs.edit().putInt(BridgeService.K_DIST_OFS, ofs[0]).apply();
+            BridgeService.HUD_DIST_OFS = ofs[0];
+            ofsVal.setText((ofs[0] > 0 ? "+" : "") + ofs[0] + " м");
+            render();
+        }};
+        Button ofsMinus = new Button(this); ofsMinus.setText("−10"); ofsMinus.setTag("minus"); ofsMinus.setOnClickListener(ofsStep);
+        Button ofsPlus = new Button(this); ofsPlus.setText("+10"); ofsPlus.setTag("plus"); ofsPlus.setOnClickListener(ofsStep);
+        ofsRow.addView(ofsMinus); ofsRow.addView(ofsVal); ofsRow.addView(ofsPlus);
+        guBox.addView(ofsRow);
+        addBtn(guBox, "ТЕСТ шкалы дистанции HUD: следующая пара (unit,val)", new View.OnClickListener() { public void onClick(View v) {
+            // таблица (единицы, значение): смотрите, что показывает HUD/приборка, и сообщайте
+            // как у штатной «Карты» (MapProcessor): км-режим (unit=2) принимает СЫРЫЕ МЕТРЫ; затем варианты м/10
+            final int[][] t = {{2,1400},{2,2300},{2,2400},{2,3000},{2,6000},{2,12000},{2,23000},
+                               {2,140},{2,230},{2,300},{2,600},{2,1200},{1,100},{1,50}};
+            if (mTestHud == null) { mTestHud = new HudOut(); mTestHud.init(MainActivity.this); }
+            int[] p = t[mTestIdx % t.length]; mTestIdx++;
+            String r = mTestHud.testDist(p[0], p[1]);
+            toast(r); mStatus.append("\n" + r);
         }});
         addBtn(guBox, "Скорость (ГУ): GPS / Авто(CAN)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS");
@@ -294,10 +334,6 @@ public class MainActivity extends Activity {
             mPrefs.edit().putBoolean(BridgeService.K_HOST, on).apply();
             BridgeService.HOST_ON = on;
             apply(); toast(on ? "Хост Yango включён" : "Хост выключен"); render();
-        }});
-        addBtn(boxBox, "Проверить root / включить wifi-adb (бокс)", new View.OnClickListener() { public void onClick(View v) {
-            RootAdb.checkAndEnable(MainActivity.this);
-            toast("Проверяю root… смотри статус (подтверди su на боксе)"); render();
         }});
         addBtn(boxBox, "Показать карту Yango (хост) — управляемая", new View.OnClickListener() { public void onClick(View v) {
             if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
@@ -425,6 +461,9 @@ public class MainActivity extends Activity {
               .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
               .append(", точн ").append(BridgeService.CAR_ACC < 0 ? "—" : (String.format(Locale.US, "%.1f", BridgeService.CAR_ACC) + " м"))
               .append(", спутн ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS)).append('\n');
+            sb.append("поправка скорости: ").append(BridgeService.SPD_CORR_KMH).append(" км/ч\n");
+            sb.append("поправка дистанции HUD: ").append(BridgeService.HUD_DIST_OFS).append(" м\n");
+            sb.append("ближний режим: ").append(BridgeService.NEAR_DBG).append('\n');
             sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))
               .append(", подстановок ").append(BridgeService.INJECTED).append('\n');
             sb.append("машина: ").append(String.format(Locale.US, "%.5f, %.5f", BridgeService.CAR_LAT, BridgeService.CAR_LON)).append('\n');
@@ -550,15 +589,24 @@ public class MainActivity extends Activity {
         if (!YangoHost.lastErr.isEmpty()) sb.append("ошибка: ").append(YangoHost.lastErr).append('\n');
         sb.append("последний Trip:\n").append(YangoHost.lastTripText).append('\n');
 
-        sb.append("\n—— ДИАГ-КАНАЛ / ROOT ——\n");
+        sb.append("\n—— ДИАГ-КАНАЛ ——\n");
         sb.append("diag принято: ").append(BridgeService.DIAG_RX_CNT);
         if (BridgeService.DIAG_RX_MS != 0) sb.append("  (").append((SystemClock.elapsedRealtime() - BridgeService.DIAG_RX_MS) / 1000).append(" c назад)");
         sb.append('\n');
         if (!BridgeService.DIAG_FILE.isEmpty()) sb.append("файл: ").append(BridgeService.DIAG_FILE).append('\n');
-        sb.append("root/adb:\n").append(RootAdb.status).append('\n');
 
         mStatus.setText(sb.toString());
     }
+
+    private String appVersion() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long code = android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            return pi.versionName + " сборка " + code;
+        } catch (Exception e) { return "?"; }
+    }
+
+    private HudOut mTestHud; private int mTestIdx = 0;
 
     private static String fmtSpd(float v) {
         return v < 0 ? "—" : String.format(Locale.US, "%.0f км/ч", v * 3.6f);
