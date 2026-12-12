@@ -1002,6 +1002,46 @@ public class BridgeService extends Service {
         if (mNavTickOn) mH.postDelayed(this, NAV_TICK_MS);
     }};
 
+    private boolean mFinishFixLogged = false;
+
+    /**
+     * CV иногда принимает значок финиша за поворот (шаблон финиша схож с другими при дистанции до цели).
+     * Перепроверяем по текстовым источникам (хост Car App / уведомление / экранная карточка):
+     *  1) источник явно говорит «финиш» (TBT_DESTINATION) -> ставим финиш;
+     *  2) остаток пути до цели почти равен дистанции до манёвра (в пределах 60 м, манёвр ближе 500 м) ->
+     *     это последний «манёвр» маршрута, т.е. финиш.
+     * Возвращает копию: общий ScreenNavReader.last не меняем. Остаток от текстового источника подставляем в копию.
+     */
+    private NavParsers.NavManeuver fixFinishFromAux(NavParsers.NavManeuver scr, long now) {
+        NavParsers.NavManeuver aux = null;
+        NavParsers.NavManeuver hst = YangoHost.lastManeuver;
+        if (hst != null && hst.navigating && YangoHost.lastManeuverMs != 0 && (now - YangoHost.lastManeuverMs) < 6000) aux = hst;
+        NavParsers.NavManeuver ntf = NavNotificationListener.last;
+        if (aux == null && ntf != null && ntf.navigating && NavNotificationListener.lastMs != 0 && (now - NavNotificationListener.lastMs) < 6000) aux = ntf;
+        NavParsers.NavManeuver acc = NavAccessibilityReader.last;
+        if (aux == null && acc != null && acc.navigating && NavAccessibilityReader.lastMs != 0 && (now - NavAccessibilityReader.lastMs) < 6000) aux = acc;
+        if (aux == null) return scr;
+
+        int remM = NavParsers.parseDistance(aux.remaining);
+        boolean auxFinish = aux.tbt == NavParsers.TBT_DESTINATION;
+        boolean lastLeg = scr.distMeters >= 0 && scr.distMeters <= 500 && remM >= 0
+                && Math.abs(remM - scr.distMeters) <= 60;
+        if (scr.tbt == NavParsers.TBT_DESTINATION || (!auxFinish && !lastLeg && remM < 0)) return scr;
+
+        NavParsers.NavManeuver c = new NavParsers.NavManeuver();
+        c.navigating = scr.navigating; c.distMeters = scr.distMeters; c.tbt = scr.tbt;
+        c.maneuverText = scr.maneuverText; c.remaining = !scr.remaining.isEmpty() ? scr.remaining : aux.remaining;
+        c.eta = scr.eta; c.duration = scr.duration; c.hasIcon = scr.hasIcon;
+        c.sourcePkg = scr.sourcePkg; c.profile = scr.profile + "+aux";
+        if (auxFinish || lastLeg) {
+            if (!mFinishFixLogged) Log.i(TAG, "finishFix: CV tbt=" + scr.tbt + " -> финиш (aux finish=" + auxFinish
+                    + ", остаток=" + remM + " м, до манёвра=" + scr.distMeters + " м, src=" + aux.profile + ")");
+            mFinishFixLogged = true;
+            c.tbt = NavParsers.TBT_DESTINATION;
+        } else mFinishFixLogged = false;
+        return c;
+    }
+
     /** Свежайший манёвр из двух источников на боксе: уведомление (фон) + экран (перед. план). */
     private NavParsers.NavManeuver freshestManeuver() {
         long now = System.currentTimeMillis();
@@ -1009,7 +1049,7 @@ public class BridgeService extends Service {
         // Если панель свёрнута/перекрыта, last протухает (<3с) и падаем на фоновые ридеры ниже.
         NavParsers.NavManeuver scr = ScreenNavReader.last;
         long scrMs = ScreenNavReader.lastMs;
-        if (scr != null && scr.navigating && scrMs != 0 && (now - scrMs) < 3000) return scr;
+        if (scr != null && scr.navigating && scrMs != 0 && (now - scrMs) < 3000) return fixFinishFromAux(scr, now);
         NavParsers.NavManeuver ntf = NavNotificationListener.last;
         long ntfMs = NavNotificationListener.lastMs;
         NavParsers.NavManeuver acc = NavAccessibilityReader.last;
