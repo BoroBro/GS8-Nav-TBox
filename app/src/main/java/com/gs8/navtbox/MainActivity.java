@@ -295,10 +295,6 @@ public class MainActivity extends Activity {
             BridgeService.HOST_ON = on;
             apply(); toast(on ? "Хост Yango включён" : "Хост выключен"); render();
         }});
-        addBtn(boxBox, "Проверить root / включить wifi-adb (бокс)", new View.OnClickListener() { public void onClick(View v) {
-            RootAdb.checkAndEnable(MainActivity.this);
-            toast("Проверяю root… смотри статус (подтверди su на боксе)"); render();
-        }});
         addBtn(boxBox, "Показать карту Yango (хост) — управляемая", new View.OnClickListener() { public void onClick(View v) {
             if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
             startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
@@ -550,12 +546,11 @@ public class MainActivity extends Activity {
         if (!YangoHost.lastErr.isEmpty()) sb.append("ошибка: ").append(YangoHost.lastErr).append('\n');
         sb.append("последний Trip:\n").append(YangoHost.lastTripText).append('\n');
 
-        sb.append("\n—— ДИАГ-КАНАЛ / ROOT ——\n");
+        sb.append("\n—— ДИАГ-КАНАЛ ——\n");
         sb.append("diag принято: ").append(BridgeService.DIAG_RX_CNT);
         if (BridgeService.DIAG_RX_MS != 0) sb.append("  (").append((SystemClock.elapsedRealtime() - BridgeService.DIAG_RX_MS) / 1000).append(" c назад)");
         sb.append('\n');
         if (!BridgeService.DIAG_FILE.isEmpty()) sb.append("файл: ").append(BridgeService.DIAG_FILE).append('\n');
-        sb.append("root/adb:\n").append(RootAdb.status).append('\n');
 
         mStatus.setText(sb.toString());
     }
