@@ -109,7 +109,7 @@ public class BridgeService extends Service {
     public static volatile boolean TEST_OFFSET = false;
     public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
     public static volatile boolean HUD_EXTRAP = false;   // по умолчанию выкл: HUD показывает ровно то, что даёт Yango
-    public static volatile int     HUD_DIST_OFS = 0;   // м; применяется к близким манёврам (<=300 м полностью, до 600 м плавно)
+    public static volatile int     HUD_DIST_OFS = 0;   // м; применяется только на последних 100 м до манёвра
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
     public static volatile int     INJECTED = 0;        // сколько подстановок сделано
@@ -922,13 +922,12 @@ public class BridgeService extends Service {
         if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, NAV_TICK_MS); }
     }
 
-    /** Поправка дистанции для HUD: Yango показывает «100 м», а поворот реально раньше — уменьшаем на HUD_DIST_OFS.
-     *  Полностью до 300 м, дальше плавно сходит на нет к 600 м (без скачка на границе). */
+    /** Поправка дистанции для HUD (например −30 м): Yango показывает «100 м», а поворот реально раньше.
+     *  Действует только на последних 100 м; дальше показываем как у Yango. Ниже нуля не уходит. */
     private static int applyDistOfs(int d) {
         int ofs = HUD_DIST_OFS;
-        if (ofs == 0 || d < 0 || d >= 600) return d;
-        float k = d <= 300 ? 1f : (600 - d) / 300f;
-        return Math.max(0, d + Math.round(ofs * k));
+        if (ofs == 0 || d < 0 || d > 100) return d;
+        return Math.max(0, d + ofs);
     }
 
     // база экстраполяции дистанции HUD (см. mNavTick)
