@@ -195,6 +195,15 @@ public class MainActivity extends Activity {
             toast(on ? "Вывод на HUD включён" : "Вывод на HUD выключен");
             render();
         }});
+        addBtn(guBox, "Поправка дистанции HUD (м): 0 / -10 … -60 / +10 … +30", new View.OnClickListener() { public void onClick(View v) {
+            final int[] steps = {0, -10, -20, -30, -40, -50, -60, 10, 20, 30};
+            int cur = mPrefs.getInt(BridgeService.K_DIST_OFS, 0), idx = 0;
+            for (int i = 0; i < steps.length; i++) if (steps[i] == cur) idx = i;
+            int next = steps[(idx + 1) % steps.length];
+            mPrefs.edit().putInt(BridgeService.K_DIST_OFS, next).apply();
+            BridgeService.HUD_DIST_OFS = next;
+            toast("Поправка дистанции HUD: " + (next > 0 ? "+" : "") + next + " м"); render();
+        }});
         addBtn(guBox, "Скорость (ГУ): GPS / Авто(CAN)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS");
             String nxt = cur.equals("GPS") ? "AUTO_CAN" : "GPS";
@@ -421,6 +430,7 @@ public class MainActivity extends Activity {
               .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
               .append(", точн ").append(BridgeService.CAR_ACC < 0 ? "—" : (String.format(Locale.US, "%.1f", BridgeService.CAR_ACC) + " м"))
               .append(", спутн ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS)).append('\n');
+            sb.append("поправка дистанции HUD: ").append(BridgeService.HUD_DIST_OFS).append(" м\n");
             sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))
               .append(", подстановок ").append(BridgeService.INJECTED).append('\n');
             sb.append("машина: ").append(String.format(Locale.US, "%.5f, %.5f", BridgeService.CAR_LAT, BridgeService.CAR_LON)).append('\n');
