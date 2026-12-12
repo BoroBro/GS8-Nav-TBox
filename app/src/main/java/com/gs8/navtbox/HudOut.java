@@ -65,25 +65,53 @@ public class HudOut {
         }
     }
 
-    /** Нарисовать манёвр. distMeters<0 — только статус/иконка. destMeters<0 — не трогаем. */
+    // --- отправка только при изменении (приборка сама ведёт отсчёт между кадрами) ---
+    private static final long KEEPALIVE_MS = 5000;   // раз в 5 с повторяем всё, на случай потери кадра MCU
+    private int mLastTbtSent = -1, mLastDistSent = -1, mLastDestSent = -1;
+    private int mLastUnitSent = -1, mLastDestUnitSent = -1;
+    private long mLastFullMs = 0;
+
+    /** Шаг квантования значения: чем ближе манёвр, тем точнее; вдали — реже. */
+    private static int quant(int v) {
+        if (v <= 300) return Math.round(v / 10f) * 10;
+        if (v <= 1000) return Math.round(v / 50f) * 50;
+        return v;   // >1 км уже округлено до 100 м в scaledDist
+    }
+
+    /** Нарисовать манёвр. distMeters<0 — только статус/иконка. destMeters<0 — не трогаем.
+     *  Вызывается часто, но в CAN уходит только изменившееся (см. mLast*Sent). */
     public synchronized void showManeuver(int tbt, int distMeters, int destMeters) {
         if (mBus == null) return;
         try {
-            mSt.invoke(mBus, 3);                 // навигация идёт
-            mRoad.invoke(mBus, 0);
-            if (distMeters >= 0) {
-                mUnit.invoke(mBus, distMeters <= 1000 ? 1 : 2);
-                mDist.invoke(mBus, scaledDist(distMeters));
+            long now = android.os.SystemClock.elapsedRealtime();
+            boolean full = !mNavOn || (now - mLastFullMs) >= KEEPALIVE_MS;
+            if (full) {
+                mSt.invoke(mBus, 3);             // навигация идёт
+                mRoad.invoke(mBus, 0);
+                mLastFullMs = now;
+                mLastTbtSent = -1; mLastDistSent = -1; mLastDestSent = -1;
+                mLastUnitSent = -1; mLastDestUnitSent = -1;
             }
-            if (tbt > 0) mIcon.invoke(mBus, tbt);
+            int writes = 0;
+            if (distMeters >= 0) {
+                int unit = distMeters <= 1000 ? 1 : 2;
+                int val = quant(scaledDist(distMeters));
+                if (unit != mLastUnitSent) { mUnit.invoke(mBus, unit); mLastUnitSent = unit; writes++; }
+                if (val != mLastDistSent)  { mDist.invoke(mBus, val);  mLastDistSent = val;  writes++; }
+            }
+            if (tbt > 0 && tbt != mLastTbtSent) { mIcon.invoke(mBus, tbt); mLastTbtSent = tbt; writes++; }
             if (destMeters >= 0 && mDestDist != null) {
-                if (mDestUnit != null) mDestUnit.invoke(mBus, destMeters <= 1000 ? 1 : 2);
-                mDestDist.invoke(mBus, scaledDist(destMeters));
+                int unit = destMeters <= 1000 ? 1 : 2;
+                int val = quant(scaledDist(destMeters));
+                if (mDestUnit != null && unit != mLastDestUnitSent) { mDestUnit.invoke(mBus, unit); mLastDestUnitSent = unit; writes++; }
+                if (val != mLastDestSent) { mDestDist.invoke(mBus, val); mLastDestSent = val; writes++; }
             }
             mNavOn = true;
-            sent++;
-            status = "манёвр: tbt=" + tbt + " " + distMeters + "м -> unit="
-                    + (distMeters <= 1000 ? 1 : 2) + " val=" + scaledDist(distMeters) + " (всего " + sent + ")";
+            if (writes > 0 || full) {
+                sent++;
+                status = "манёвр: tbt=" + tbt + " " + distMeters + "м -> unit="
+                        + (distMeters <= 1000 ? 1 : 2) + " val=" + scaledDist(distMeters) + " (отправок " + sent + ")";
+            }
         } catch (Throwable t) {
             Log.w(TAG, "show", t);
             status = "ошибка show: " + t;
@@ -110,7 +138,7 @@ public class HudOut {
     /** Погасить вывод (ведение завершено). */
     public synchronized void clear() {
         if (mBus == null || !mNavOn) return;
-        try { mSt.invoke(mBus, 4); mNavOn = false; status = "погашено"; }
+        try { mSt.invoke(mBus, 4); mNavOn = false; mLastFullMs = 0; status = "погашено"; }
         catch (Throwable t) { Log.w(TAG, "clear", t); }
     }
 }

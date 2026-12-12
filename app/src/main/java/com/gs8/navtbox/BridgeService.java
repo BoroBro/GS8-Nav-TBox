@@ -906,6 +906,17 @@ public class BridgeService extends Service {
         if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, NAV_TICK_MS); }
     }
 
+    // база экстраполяции дистанции HUD (см. mNavTick)
+    private int mExtBaseDist = -1, mExtBaseDest = -1, mExtBaseTbt = 0;
+    private long mExtBaseMs = -1;
+
+    /** Оценка дистанции «сейчас» по базе и скорости; >1 км не трогаем. */
+    private int extrapolate(int base, long baseMs, long now) {
+        if (base < 0 || base > 1000 || BNAV_SPD <= 0.5f || baseMs <= 0) return base;
+        int moved = Math.round(BNAV_SPD * ((now - baseMs) / 1000f));
+        return Math.max(0, base - moved);
+    }
+
     private final Runnable mNavTick = new Runnable() { public void run() {
         try {
             // БОКС: свежайший манёвр из любого источника (уведомление/экран) -> на ГУ
@@ -928,12 +939,19 @@ public class BridgeService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (now - BNAV_MS);
                 if (age < 4000) {
-                    int d = BNAV_DIST, dest = BNAV_DEST;
-                    if (BNAV_SPD > 0.5f) {                      // экстраполяция дистанции между Trip
-                        int moved = Math.round(BNAV_SPD * (age / 1000f));
-                        if (d >= 0) d = Math.max(0, d - moved);
-                        if (dest >= 0) dest = Math.max(0, dest - moved);
+                    // Дистанция от бокса приходит раз в ~3 с. Между пакетами считаем сами по скорости, но:
+                    //  - на дистанциях >1 км не экстраполируем (там верим Yango, иначе 9000 -> 8999);
+                    //  - новый пакет, расходящийся с нашей оценкой меньше чем на 30 м, не применяем —
+                    //    иначе дистанция дёргается назад и сбивает отсчёт приборки.
+                    if (BNAV_MS != mExtBaseMs) {
+                        int est = extrapolate(mExtBaseDist, mExtBaseMs, now);
+                        boolean close = mExtBaseDist >= 0 && BNAV_DIST >= 0 && BNAV_DIST <= 1000
+                                && BNAV_TBT == mExtBaseTbt && Math.abs(BNAV_DIST - est) < 30;
+                        if (!close) { mExtBaseDist = BNAV_DIST; mExtBaseDest = BNAV_DEST; mExtBaseTbt = BNAV_TBT; mExtBaseMs = BNAV_MS; }
+                        else { mExtBaseDist = est; mExtBaseDest = extrapolate(mExtBaseDest, mExtBaseMs, now); mExtBaseMs = now; mExtBaseTbt = BNAV_TBT; }
                     }
+                    int d = extrapolate(mExtBaseDist, mExtBaseMs, now);
+                    int dest = extrapolate(mExtBaseDest, mExtBaseMs, now);
                     mHudOut.showManeuver(BNAV_TBT, d, dest);
                     mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
                     mFinishLatchUntil = 0;
