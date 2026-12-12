@@ -40,7 +40,7 @@ public class NavVision {
         /** дистанция в метрах (-1 если не прочитана). */
         public int distMeters(){
             if(distNum.isEmpty()) return -1;
-            try{ int v=Integer.parseInt(distNum); return "km".equals(distUnit)? v*1000 : v; }
+            try{ double v=Double.parseDouble(distNum); return (int)Math.round("km".equals(distUnit)? v*1000.0 : v); }
             catch(Exception e){ return -1; }
         }
         public int limitKmh(){ try{ return Integer.parseInt(limit); }catch(Exception e){ return -1; } }
@@ -184,7 +184,18 @@ public class NavVision {
             final int fb=base;
             for(Comp c:tall) if(Math.abs(c.base()-fb)<0.3*fdh) digs.add(c);
             digs.sort(Comparator.comparingInt(a->a.x));
-            for(Comp c:digs) num.append(c.dig);
+            // десятичный разделитель: мелкий значок между цифрами у базовой линии (раньше терялся: «2,3 км» читалось как 23 км)
+            for(int i=0;i<digs.size();i++){
+                Comp c=digs.get(i); num.append(c.dig);
+                if(i+1<digs.size()){
+                    int gx0=c.x+c.w, gx1=digs.get(i+1).x;
+                    if(gx1-gx0>=2){
+                        int y0=Math.max(0,(int)(fb-0.3*fdh)), y1=Math.min(ph-1,(int)(fb+0.12*fdh)), cnt=0;
+                        for(int yy=y0;yy<=y1;yy++) for(int xx=Math.max(0,gx0);xx<Math.min(pw,gx1);xx++) if(wmask[yy*pw+xx]==1) cnt++;
+                        if(cnt>=3) num.append('.');
+                    }
+                }
+            }
             if(!digs.isEmpty()){
                 Comp last=digs.get(digs.size()-1); int dright=last.x+last.w;
                 for(Comp c:comps){ if(digs.contains(c))continue; if(c.x>dright-8 && c.h<0.72*dh && Math.abs(c.base()-base)<0.55*dh) unitComps.add(c); }

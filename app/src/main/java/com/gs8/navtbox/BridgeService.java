@@ -924,6 +924,8 @@ public class BridgeService extends Service {
     private int     mNearTbt = 0;
     private float   mNearEst = 0f;                   // наша оценка дистанции до манёвра, м (с поправкой)
     private long    mNearLastMs = 0;
+    private long    mNearDiffSince = 0;
+    public static volatile String NEAR_DBG = "—";   // для экрана статуса
 
     /** Скорость машины, м/с: CAN ГУ (свежая) или скорость из пакета бокса; <0 — нет данных. */
     private float nearSpeedMs() {
@@ -944,13 +946,19 @@ public class BridgeService extends Service {
             float dt = (now - mNearLastMs) / 1000f; mNearLastMs = now;
             float v = nearSpeedMs();
             if (v > 0.3f && dt > 0f && dt < 2f) mNearEst = Math.max(0f, mNearEst - v * dt);
-            boolean newManeuver = (tbt > 0 && mNearTbt > 0 && tbt != mNearTbt) || srcD > NEAR_EXIT_M;
-            if (newManeuver) mNear = false;
+            // смена иконки считается новым манёвром, только если держится >1,5 с (CV может мигать стрелкой)
+            if (tbt > 0 && mNearTbt > 0 && tbt != mNearTbt) { if (mNearDiffSince == 0) mNearDiffSince = now; }
+            else mNearDiffSince = 0;
+            boolean newManeuver = (mNearDiffSince != 0 && now - mNearDiffSince > 1500) || srcD > NEAR_EXIT_M;
+            if (newManeuver) { mNear = false; mNearDiffSince = 0; Log.i(TAG, "near: выход (новый манёвр) src=" + srcD + " tbt=" + tbt); }
         }
         if (!mNear && srcD <= NEAR_ENTER_M) {
-            mNear = true; mNearTbt = tbt; mNearLastMs = now;
+            mNear = true; mNearTbt = tbt; mNearLastMs = now; mNearDiffSince = 0;
             mNearEst = Math.max(0, srcD + HUD_DIST_OFS);
+            Log.i(TAG, "near: вход src=" + srcD + " поправка=" + HUD_DIST_OFS + " -> " + Math.round(mNearEst) + " tbt=" + tbt);
         }
+        NEAR_DBG = (mNear ? "ВКЛ" : "выкл") + " src=" + srcD + " оценка=" + Math.round(mNearEst)
+                + " v=" + String.format(Locale.US, "%.1f", Math.max(0f, nearSpeedMs()) * 3.6f) + " км/ч поправка=" + HUD_DIST_OFS;
         if (mNear && mNearTbt == 0 && tbt > 0) mNearTbt = tbt;
         return mNear ? Math.round(mNearEst) : srcD;
     }
