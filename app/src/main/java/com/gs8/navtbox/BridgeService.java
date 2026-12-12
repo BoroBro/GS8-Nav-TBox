@@ -973,7 +973,7 @@ public class BridgeService extends Service {
                     int d = extrapolate(mExtBaseDist, mExtBaseMs, now);
                     d = applyDistOfs(d);
                     int dest = extrapolate(mExtBaseDest, mExtBaseMs, now);
-                    mHudOut.showManeuver(BNAV_TBT, d, dest);
+                    mHudOut.showManeuver(BNAV_TBT, d, dest, BNAV_DIST);
                     mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
                     mFinishLatchUntil = 0;
                     // «Замок финиша» взводим ТОЛЬКО по явному типу манёвра «вы прибыли» от навигатора,

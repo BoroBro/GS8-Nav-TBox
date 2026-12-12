@@ -211,6 +211,14 @@ public class MainActivity extends Activity {
             BridgeService.HUD_DIST_OFS = next;
             toast("Поправка дистанции HUD: " + (next > 0 ? "+" : "") + next + " м"); render();
         }});
+        addBtn(guBox, "ТЕСТ шкалы дистанции HUD: следующая пара (unit,val)", new View.OnClickListener() { public void onClick(View v) {
+            // таблица (единицы, значение): смотрите, что показывает HUD/приборка, и сообщайте
+            final int[][] t = {{2,140},{2,200},{2,230},{2,290},{2,300},{2,500},{2,700},{2,1200},{2,2300},{2,12000},{2,23000},{1,100},{1,50}};
+            if (mTestHud == null) { mTestHud = new HudOut(); mTestHud.init(MainActivity.this); }
+            int[] p = t[mTestIdx % t.length]; mTestIdx++;
+            String r = mTestHud.testDist(p[0], p[1]);
+            toast(r); mStatus.append("\n" + r);
+        }});
         addBtn(guBox, "Скорость (ГУ): GPS / Авто(CAN)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS");
             String nxt = cur.equals("GPS") ? "AUTO_CAN" : "GPS";
@@ -572,6 +580,8 @@ public class MainActivity extends Activity {
 
         mStatus.setText(sb.toString());
     }
+
+    private HudOut mTestHud; private int mTestIdx = 0;
 
     private static String fmtSpd(float v) {
         return v < 0 ? "—" : String.format(Locale.US, "%.0f км/ч", v * 3.6f);
