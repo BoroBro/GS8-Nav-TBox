@@ -80,9 +80,11 @@ public class HudOut {
 
     // близкий манёвр: ниже порога holdBelowM по данным Yango ГУ сама ведёт отсчёт — дистанцию больше не трогаем
     /** Порог, м: 0 = выкл, 200 / 1000 — ниже него шлём дистанцию один раз и ждём смены манёвра (тест). */
-    public static volatile int holdBelowM = 200;
+    public static volatile int holdBelowM = 0;   // по умолчанию выкл: при развороте на 200 м приборка сама не считала
     private boolean mNearHold = false;
     private int mHoldTbt = -1;
+    private long mZeroSinceMs = 0;
+    private int mIconShown = 0;   // последняя реально отправленная иконка (не сбрасывается keep-alive)
 
     /** Нарисовать манёвр. distMeters<0 — только статус/иконка. destMeters<0 — не трогаем.
      *  srcMeters — дистанция «как есть» от Yango (без нашей экстраполяции и поправки), для режима «ниже 200 м».
@@ -113,7 +115,14 @@ public class HudOut {
                 }
                 if (holdBelowM > 0 && srcMeters >= 0 && srcMeters <= holdBelowM) { mNearHold = true; mHoldTbt = tbt; }   // отправили ближнее значение — дальше ГУ считает сама
             }
-            if (tbt > 0 && tbt != mLastTbtSent) { mIcon.invoke(mBus, tbt); mLastTbtSent = tbt; writes++; }
+            // иконка: как у штатной «Карты», неизвестный манёвр (tbt=0) тоже отправляем — иначе остаётся
+            // иконка прошлого манёвра (глюк: после разворота висел разворот). Ноль от CV может мигать,
+            // поэтому гасим иконку только если ноль держится больше 1,5 с.
+            if (tbt > 0) mZeroSinceMs = 0;
+            else if (mZeroSinceMs == 0) mZeroSinceMs = now;
+            boolean sendIcon = tbt > 0 ? tbt != mLastTbtSent
+                    : (mIconShown > 0 && now - mZeroSinceMs >= 1500);
+            if (sendIcon) { mIcon.invoke(mBus, tbt); mLastTbtSent = tbt; mIconShown = tbt; writes++; }
             if (destMeters >= 0 && mDestDist != null) {
                 int unit = destMeters <= 1000 ? 1 : 2;
                 int val = quant(scaledDist(destMeters));
@@ -173,7 +182,7 @@ public class HudOut {
     /** Погасить вывод (ведение завершено). */
     public synchronized void clear() {
         if (mBus == null || !mNavOn) return;
-        try { mSt.invoke(mBus, 4); mNavOn = false; mLastFullMs = 0; status = "погашено"; }
+        try { mSt.invoke(mBus, 4); mNavOn = false; mLastFullMs = 0; mIconShown = 0; status = "погашено"; }
         catch (Throwable t) { Log.w(TAG, "clear", t); }
     }
 }

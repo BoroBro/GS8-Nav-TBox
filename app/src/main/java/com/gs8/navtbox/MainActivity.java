@@ -222,7 +222,7 @@ public class MainActivity extends Activity {
             toast(r); mStatus.append("\n" + r);
         }});
         addBtn(guBox, "HUD: не слать дистанцию ниже порога: выкл / 200 м / 1000 м", new View.OnClickListener() { public void onClick(View v) {
-            int cur = mPrefs.getInt(BridgeService.K_HOLD_M, 200);
+            int cur = mPrefs.getInt(BridgeService.K_HOLD_M, 0);
             int next = cur == 0 ? 200 : (cur == 200 ? 1000 : 0);
             mPrefs.edit().putInt(BridgeService.K_HOLD_M, next).apply();
             HudOut.holdBelowM = next;

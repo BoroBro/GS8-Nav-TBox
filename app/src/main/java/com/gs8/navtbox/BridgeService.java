@@ -261,7 +261,7 @@ public class BridgeService extends Service {
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
-        HudOut.holdBelowM = mPrefs.getInt(K_HOLD_M, 200);
+        HudOut.holdBelowM = mPrefs.getInt(K_HOLD_M, 0);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
