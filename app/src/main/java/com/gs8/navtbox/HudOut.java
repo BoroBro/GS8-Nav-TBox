@@ -101,7 +101,10 @@ public class HudOut {
     static final int KM_DIV = 1;
 
     private static int scaledDist(int meters) {
-        return meters <= 1000 ? meters : Math.round(meters / (float) KM_DIV);
+        if (meters <= 1000) return meters;
+        // источник отдаёт не круглые значения (11998 вместо 12000) — для км округляем до 100 м
+        int rounded = Math.round(meters / 100f) * 100;
+        return Math.round(rounded / (float) KM_DIV);
     }
 
     /** Погасить вывод (ведение завершено). */
