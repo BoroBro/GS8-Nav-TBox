@@ -22,6 +22,10 @@ public class NavVision {
         NAV.put("merge",5); NAV.put("fork_left",6); NAV.put("fork_right",4);
         NAV.put("exit_left",7); NAV.put("exit_right",3);
         NAV.put("board_ferry",0); NAV.put("leave_ferry",0); NAV.put("icon_panorama",0);
+        // иконки полос (шаблоны lane__lane_*): раньше этих имён тут не было -> tbt=0 -> на HUD расстояние без значка
+        NAV.put("lane_straight",5);
+        NAV.put("lane_left45",6);  NAV.put("lane_left90",7);  NAV.put("lane_left135",8);  NAV.put("lane_left180",9);
+        NAV.put("lane_right45",4); NAV.put("lane_right90",3); NAV.put("lane_right135",2); NAV.put("lane_right180",1);
     }
 
     public static final class Tmpl { public String name; public boolean[][] m; public Tmpl(String n,boolean[][] mm){name=n;m=mm;} }

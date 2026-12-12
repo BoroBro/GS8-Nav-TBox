@@ -1028,7 +1028,12 @@ public class BridgeService extends Service {
         boolean auxFinish = aux.tbt == NavParsers.TBT_DESTINATION;
         boolean lastLeg = scr.distMeters >= 0 && scr.distMeters <= 500 && remM >= 0
                 && Math.abs(remM - scr.distMeters) <= 60;
-        if (scr.tbt == NavParsers.TBT_DESTINATION || (!auxFinish && !lastLeg && remM < 0)) return scr;
+        // CV по полосам: значок мог не определиться (tbt=0) или выбраться неверно (на панели есть и «налево», и «направо») —
+        // тогда берём направление из текстового источника, если он его знает
+        boolean laneAmbig = scr.tbt == NavParsers.TBT_UNKNOWN
+                || (scr.maneuverText != null && scr.maneuverText.startsWith("lane_"));
+        boolean borrowTbt = laneAmbig && aux.tbt > 0 && aux.tbt != NavParsers.TBT_DESTINATION;
+        if (scr.tbt == NavParsers.TBT_DESTINATION || (!auxFinish && !lastLeg && remM < 0 && !borrowTbt)) return scr;
 
         NavParsers.NavManeuver c = new NavParsers.NavManeuver();
         c.navigating = scr.navigating; c.distMeters = scr.distMeters; c.tbt = scr.tbt;
@@ -1040,7 +1045,10 @@ public class BridgeService extends Service {
                     + ", остаток=" + remM + " м, до манёвра=" + scr.distMeters + " м, src=" + aux.profile + ")");
             mFinishFixLogged = true;
             c.tbt = NavParsers.TBT_DESTINATION;
-        } else mFinishFixLogged = false;
+        } else {
+            mFinishFixLogged = false;
+            if (borrowTbt) c.tbt = aux.tbt;
+        }
         return c;
     }
 
