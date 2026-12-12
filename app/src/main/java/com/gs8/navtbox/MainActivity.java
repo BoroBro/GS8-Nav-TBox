@@ -213,7 +213,9 @@ public class MainActivity extends Activity {
         }});
         addBtn(guBox, "ТЕСТ шкалы дистанции HUD: следующая пара (unit,val)", new View.OnClickListener() { public void onClick(View v) {
             // таблица (единицы, значение): смотрите, что показывает HUD/приборка, и сообщайте
-            final int[][] t = {{2,140},{2,200},{2,230},{2,290},{2,300},{2,500},{2,700},{2,1200},{2,2300},{2,12000},{2,23000},{1,100},{1,50}};
+            // как у штатной «Карты» (MapProcessor): км-режим (unit=2) принимает СЫРЫЕ МЕТРЫ; затем варианты м/10
+            final int[][] t = {{2,1400},{2,2300},{2,2400},{2,3000},{2,6000},{2,12000},{2,23000},
+                               {2,140},{2,230},{2,300},{2,600},{2,1200},{1,100},{1,50}};
             if (mTestHud == null) { mTestHud = new HudOut(); mTestHud.init(MainActivity.this); }
             int[] p = t[mTestIdx % t.length]; mTestIdx++;
             String r = mTestHud.testDist(p[0], p[1]);
