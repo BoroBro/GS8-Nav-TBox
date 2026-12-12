@@ -55,6 +55,7 @@ public class BridgeService extends Service {
     public static final String K_OFFSET = "test_offset";
     public static final String K_SPD_CORR = "spd_corr_kmh";   // поправка скорости на боксе, км/ч
     public static final String K_HOLD_M = "hud_hold_m";   // порог «слать один раз», м (0 выкл)
+    public static final String K_EXTRAP = "hud_extrap";   // экстраполяция дистанции на ГУ между пакетами бокса
     public static final String K_DIST_OFS = "hud_dist_ofs";   // поправка дистанции на HUD, м (например -30)
     public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
@@ -107,6 +108,7 @@ public class BridgeService extends Service {
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
     public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
+    public static volatile boolean HUD_EXTRAP = false;   // по умолчанию выкл: HUD показывает ровно то, что даёт Yango
     public static volatile int     HUD_DIST_OFS = 0;   // м; применяется к близким манёврам (<=300 м полностью, до 600 м плавно)
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
@@ -260,6 +262,7 @@ public class BridgeService extends Service {
         autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
+        HUD_EXTRAP = mPrefs.getBoolean(K_EXTRAP, false);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
         HudOut.holdBelowM = mPrefs.getInt(K_HOLD_M, 0);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
@@ -934,7 +937,7 @@ public class BridgeService extends Service {
 
     /** Оценка дистанции «сейчас» по базе и скорости; >1 км не трогаем. */
     private int extrapolate(int base, long baseMs, long now) {
-        if (base < 0 || base > 1000 || BNAV_SPD <= 0.5f || baseMs <= 0) return base;
+        if (!HUD_EXTRAP || base < 0 || base > 1000 || BNAV_SPD <= 0.5f || baseMs <= 0) return base;
         int moved = Math.round(BNAV_SPD * ((now - baseMs) / 1000f));
         return Math.max(0, base - moved);
     }
