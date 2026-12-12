@@ -53,6 +53,8 @@ public class BridgeService extends Service {
     public static final String K_SINK   = "sink_on";
     public static final String K_PEER   = "peer_ip";
     public static final String K_OFFSET = "test_offset";
+    public static final String K_SPD_CORR = "spd_corr_kmh";   // поправка скорости на боксе, км/ч
+    public static final String K_DIST_OFS = "hud_dist_ofs";   // поправка дистанции на HUD, м (например -30)
     public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
     public static final String K_OVERLAY = "overlay_on";     // плавающая плашка поверх окон
@@ -103,6 +105,8 @@ public class BridgeService extends Service {
     public static volatile double  CAR_LAT = 0, CAR_LON = 0;
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
+    public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
+    public static volatile int     HUD_DIST_OFS = 0;   // м; прибавляется к дистанции при входе в ближний режим (<=200 м до манёвра)
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
     public static volatile int     INJECTED = 0;        // сколько подстановок сделано
@@ -254,6 +258,8 @@ public class BridgeService extends Service {
         PEER        = mPrefs.getString(K_PEER, "");
         autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
+        HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
+        SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
@@ -379,8 +385,8 @@ public class BridgeService extends Service {
         final String peer = PEER;
         try {
             int seq = mSeqOut++;
-            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d",
-                    lat, lon, acc, alt, brg, spd, t, su, sv, seq);
+            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d,%d",
+                    lat, lon, acc, alt, brg, spd, t, su, sv, seq, canSpdOk ? 1 : 0);
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
@@ -552,6 +558,8 @@ public class BridgeService extends Service {
             loc.setBearing(Float.parseFloat(f[5]));
             float rawSpd = Float.parseFloat(f[6]);
             RAW_SPD = rawSpd;
+            // поле 11: 1 = скорость в пакете от CAN машины (достоверна, в т.ч. ноль на светофоре)
+            final boolean spdFromCan = f.length > 11 && "1".equals(f[11].trim());
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
@@ -577,7 +585,9 @@ public class BridgeService extends Service {
                     : -1.0;
             float vPos = (dtPrev > 0.2f && dtPrev < 5f && disp >= 0) ? (float) (disp / dtPrev) : -1f;
             float effSpd;
-            if (rawSpd >= 0.8f) {
+            if (spdFromCan) {
+                effSpd = rawSpd;                                  // CAN: верим как есть, 0 на светофоре = 0 (иначе шум GPS давал ~3 км/ч)
+            } else if (rawSpd >= 0.8f) {
                 effSpd = rawSpd;                                  // GPS даёт вменяемую скорость
             } else if (vPos >= 0f && vPos < 0.8f) {
                 effSpd = 0f;                                      // реально стоим/ползём -> ноль
@@ -596,6 +606,7 @@ public class BridgeService extends Service {
             } else if (mSpdEma < 0f) mSpdEma = effSpd;
             else mSpdEma = (effSpd <= 0f) ? effSpd : (0.5f * mSpdEma + 0.5f * effSpd); // сглаживание
             effSpd = mSpdEma;
+            if (effSpd > 0.5f && SPD_CORR_KMH != 0) effSpd = Math.max(0f, effSpd + SPD_CORR_KMH / 3.6f);   // поправка пользователя
             if (effSpd > 0.5f) { mLastGoodSpd = effSpd; mLastGoodSpdRt = nowRt; }
             CAR_SPD = effSpd;
             loc.setSpeed(effSpd);
@@ -906,6 +917,44 @@ public class BridgeService extends Service {
         if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, NAV_TICK_MS); }
     }
 
+    // ---- ближний режим (<=200 м до манёвра): дистанцию на HUD считаем сами по скорости машины ----
+    private static final int NEAR_ENTER_M = 200;     // вход: Yango показал <=200 м
+    private static final int NEAR_EXIT_M  = 260;     // выход: Yango снова показывает >260 м (новый манёвр)
+    private boolean mNear = false;
+    private int     mNearTbt = 0;
+    private float   mNearEst = 0f;                   // наша оценка дистанции до манёвра, м (с поправкой)
+    private long    mNearLastMs = 0;
+
+    /** Скорость машины, м/с: CAN ГУ (свежая) или скорость из пакета бокса; <0 — нет данных. */
+    private float nearSpeedMs() {
+        long now = SystemClock.elapsedRealtime();
+        if (CanBridge.speedKmh >= 0 && (now - CanBridge.speedMs) < 1500) return CanBridge.speedKmh / 3.6f;
+        if (BNAV_SPD >= 0f) return BNAV_SPD;
+        return -1f;
+    }
+
+    /**
+     * Дистанция для HUD. Дальше 200 м — ровно то, что даёт Yango. Ближе 200 м — своё уменьшение по скорости:
+     * при входе берём Yango + поправка из настроек (например 200 − 30 = 170), дальше вычитаем пройденный путь
+     * (на светофоре скорость 0 — дистанция стоит), следим у Yango только за сменой манёвра (без подстраховок: считаем сами).
+     */
+    private int hudDistance(int srcD, int tbt, long now) {
+        if (srcD < 0) { mNear = false; return srcD; }
+        if (mNear) {
+            float dt = (now - mNearLastMs) / 1000f; mNearLastMs = now;
+            float v = nearSpeedMs();
+            if (v > 0.3f && dt > 0f && dt < 2f) mNearEst = Math.max(0f, mNearEst - v * dt);
+            boolean newManeuver = (tbt > 0 && mNearTbt > 0 && tbt != mNearTbt) || srcD > NEAR_EXIT_M;
+            if (newManeuver) mNear = false;
+        }
+        if (!mNear && srcD <= NEAR_ENTER_M) {
+            mNear = true; mNearTbt = tbt; mNearLastMs = now;
+            mNearEst = Math.max(0, srcD + HUD_DIST_OFS);
+        }
+        if (mNear && mNearTbt == 0 && tbt > 0) mNearTbt = tbt;
+        return mNear ? Math.round(mNearEst) : srcD;
+    }
+
     private final Runnable mNavTick = new Runnable() { public void run() {
         try {
             // БОКС: свежайший манёвр из любого источника (уведомление/экран) -> на ГУ
@@ -928,12 +977,8 @@ public class BridgeService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (now - BNAV_MS);
                 if (age < 4000) {
-                    int d = BNAV_DIST, dest = BNAV_DEST;
-                    if (BNAV_SPD > 0.5f) {                      // экстраполяция дистанции между Trip
-                        int moved = Math.round(BNAV_SPD * (age / 1000f));
-                        if (d >= 0) d = Math.max(0, d - moved);
-                        if (dest >= 0) dest = Math.max(0, dest - moved);
-                    }
+                    int d = hudDistance(BNAV_DIST, BNAV_TBT, now);
+                    int dest = BNAV_DEST;
                     mHudOut.showManeuver(BNAV_TBT, d, dest);
                     mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
                     mFinishLatchUntil = 0;
@@ -951,7 +996,7 @@ public class BridgeService extends Service {
                         mHudOut.showManeuver(NavParsers.TBT_DESTINATION, 0, mLastDest);
                         if (TTS_ON && mTts != null) mTts.announce(NavParsers.TBT_DESTINATION, 0);
                     } else {
-                        mHudOut.clear();
+                        mHudOut.clear(); mNear = false;
                         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
                     }
                 }
@@ -961,6 +1006,54 @@ public class BridgeService extends Service {
         if (mNavTickOn) mH.postDelayed(this, NAV_TICK_MS);
     }};
 
+    private boolean mFinishFixLogged = false;
+
+    /**
+     * CV иногда принимает значок финиша за поворот (шаблон финиша схож с другими при дистанции до цели).
+     * Перепроверяем по текстовым источникам (хост Car App / уведомление / экранная карточка):
+     *  1) источник явно говорит «финиш» (TBT_DESTINATION) -> ставим финиш;
+     *  2) остаток пути до цели почти равен дистанции до манёвра (в пределах 60 м, манёвр ближе 500 м) ->
+     *     это последний «манёвр» маршрута, т.е. финиш.
+     * Возвращает копию: общий ScreenNavReader.last не меняем. Остаток от текстового источника подставляем в копию.
+     */
+    private NavParsers.NavManeuver fixFinishFromAux(NavParsers.NavManeuver scr, long now) {
+        NavParsers.NavManeuver aux = null;
+        NavParsers.NavManeuver hst = YangoHost.lastManeuver;
+        if (hst != null && hst.navigating && YangoHost.lastManeuverMs != 0 && (now - YangoHost.lastManeuverMs) < 6000) aux = hst;
+        NavParsers.NavManeuver ntf = NavNotificationListener.last;
+        if (aux == null && ntf != null && ntf.navigating && NavNotificationListener.lastMs != 0 && (now - NavNotificationListener.lastMs) < 6000) aux = ntf;
+        NavParsers.NavManeuver acc = NavAccessibilityReader.last;
+        if (aux == null && acc != null && acc.navigating && NavAccessibilityReader.lastMs != 0 && (now - NavAccessibilityReader.lastMs) < 6000) aux = acc;
+        if (aux == null) return scr;
+
+        int remM = NavParsers.parseDistance(aux.remaining);
+        boolean auxFinish = aux.tbt == NavParsers.TBT_DESTINATION;
+        boolean lastLeg = scr.distMeters >= 0 && scr.distMeters <= 500 && remM >= 0
+                && Math.abs(remM - scr.distMeters) <= 60;
+        // CV по полосам: значок мог не определиться (tbt=0) или выбраться неверно (на панели есть и «налево», и «направо») —
+        // тогда берём направление из текстового источника, если он его знает
+        boolean laneAmbig = scr.tbt == NavParsers.TBT_UNKNOWN
+                || (scr.maneuverText != null && scr.maneuverText.startsWith("lane_"));
+        boolean borrowTbt = laneAmbig && aux.tbt > 0 && aux.tbt != NavParsers.TBT_DESTINATION;
+        if (scr.tbt == NavParsers.TBT_DESTINATION || (!auxFinish && !lastLeg && remM < 0 && !borrowTbt)) return scr;
+
+        NavParsers.NavManeuver c = new NavParsers.NavManeuver();
+        c.navigating = scr.navigating; c.distMeters = scr.distMeters; c.tbt = scr.tbt;
+        c.maneuverText = scr.maneuverText; c.remaining = !scr.remaining.isEmpty() ? scr.remaining : aux.remaining;
+        c.eta = scr.eta; c.duration = scr.duration; c.hasIcon = scr.hasIcon;
+        c.sourcePkg = scr.sourcePkg; c.profile = scr.profile + "+aux";
+        if (auxFinish || lastLeg) {
+            if (!mFinishFixLogged) Log.i(TAG, "finishFix: CV tbt=" + scr.tbt + " -> финиш (aux finish=" + auxFinish
+                    + ", остаток=" + remM + " м, до манёвра=" + scr.distMeters + " м, src=" + aux.profile + ")");
+            mFinishFixLogged = true;
+            c.tbt = NavParsers.TBT_DESTINATION;
+        } else {
+            mFinishFixLogged = false;
+            if (borrowTbt) c.tbt = aux.tbt;
+        }
+        return c;
+    }
+
     /** Свежайший манёвр из двух источников на боксе: уведомление (фон) + экран (перед. план). */
     private NavParsers.NavManeuver freshestManeuver() {
         long now = System.currentTimeMillis();
@@ -968,7 +1061,7 @@ public class BridgeService extends Service {
         // Если панель свёрнута/перекрыта, last протухает (<3с) и падаем на фоновые ридеры ниже.
         NavParsers.NavManeuver scr = ScreenNavReader.last;
         long scrMs = ScreenNavReader.lastMs;
-        if (scr != null && scr.navigating && scrMs != 0 && (now - scrMs) < 3000) return scr;
+        if (scr != null && scr.navigating && scrMs != 0 && (now - scrMs) < 3000) return fixFinishFromAux(scr, now);
         NavParsers.NavManeuver ntf = NavNotificationListener.last;
         long ntfMs = NavNotificationListener.lastMs;
         NavParsers.NavManeuver acc = NavAccessibilityReader.last;
