@@ -382,8 +382,8 @@ public class BridgeService extends Service {
         final String peer = PEER;
         try {
             int seq = mSeqOut++;
-            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d",
-                    lat, lon, acc, alt, brg, spd, t, su, sv, seq);
+            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d,%d",
+                    lat, lon, acc, alt, brg, spd, t, su, sv, seq, canSpdOk ? 1 : 0);
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
@@ -555,6 +555,8 @@ public class BridgeService extends Service {
             loc.setBearing(Float.parseFloat(f[5]));
             float rawSpd = Float.parseFloat(f[6]);
             RAW_SPD = rawSpd;
+            // поле 11: 1 = скорость в пакете от CAN машины (достоверна, в т.ч. ноль на светофоре)
+            final boolean spdFromCan = f.length > 11 && "1".equals(f[11].trim());
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
@@ -580,7 +582,9 @@ public class BridgeService extends Service {
                     : -1.0;
             float vPos = (dtPrev > 0.2f && dtPrev < 5f && disp >= 0) ? (float) (disp / dtPrev) : -1f;
             float effSpd;
-            if (rawSpd >= 0.8f) {
+            if (spdFromCan) {
+                effSpd = rawSpd;                                  // CAN: верим как есть, 0 на светофоре = 0 (иначе шум GPS давал ~3 км/ч)
+            } else if (rawSpd >= 0.8f) {
                 effSpd = rawSpd;                                  // GPS даёт вменяемую скорость
             } else if (vPos >= 0f && vPos < 0.8f) {
                 effSpd = 0f;                                      // реально стоим/ползём -> ноль
