@@ -78,9 +78,9 @@ public class HudOut {
         return v;   // >1 км уже округлено до 100 м в scaledDist
     }
 
-    // близкий манёвр: ниже NEAR_HOLD_M по данным Yango ГУ сама ведёт отсчёт — дистанцию больше не трогаем
-    private static final int NEAR_HOLD_M = 200;
-    private static final int NEAR_RELEASE_M = 260;   // гистерезис: снова обновляем, только если дистанция выросла (новый манёвр)
+    // близкий манёвр: ниже порога holdBelowM по данным Yango ГУ сама ведёт отсчёт — дистанцию больше не трогаем
+    /** Порог, м: 0 = выкл, 200 / 1000 — ниже него шлём дистанцию один раз и ждём смены манёвра (тест). */
+    public static volatile int holdBelowM = 200;
     private boolean mNearHold = false;
     private int mHoldTbt = -1;
 
@@ -94,7 +94,7 @@ public class HudOut {
             long now = android.os.SystemClock.elapsedRealtime();
             boolean full = !mNavOn || (now - mLastFullMs) >= KEEPALIVE_MS;
             if (mNearHold && tbt != mHoldTbt) mNearHold = false;   // новый манёвр
-            if (srcMeters > NEAR_RELEASE_M) mNearHold = false;
+            if (holdBelowM <= 0 || srcMeters > holdBelowM + 60) mNearHold = false;   // гистерезис +60 м: снова обновляем, если дистанция выросла
             if (full) {
                 mSt.invoke(mBus, 3);             // навигация идёт
                 mRoad.invoke(mBus, 0);
@@ -103,7 +103,7 @@ public class HudOut {
                 mLastUnitSent = -1; mLastDestUnitSent = -1;
             }
             int writes = 0;
-            boolean hold = mNearHold && srcMeters >= 0 && srcMeters <= NEAR_RELEASE_M;
+            boolean hold = holdBelowM > 0 && mNearHold && srcMeters >= 0 && srcMeters <= holdBelowM + 60;
             if (distMeters >= 0 && !hold) {
                 int unit = distMeters <= 1000 ? 1 : 2;
                 int val = quant(scaledDist(distMeters));
@@ -111,7 +111,7 @@ public class HudOut {
                     mUnit.invoke(mBus, unit); mDist.invoke(mBus, val);   // всегда парой
                     mLastUnitSent = unit; mLastDistSent = val; writes++;
                 }
-                if (srcMeters >= 0 && srcMeters <= NEAR_HOLD_M) { mNearHold = true; mHoldTbt = tbt; }   // отправили ближнее значение — дальше ГУ считает сама
+                if (holdBelowM > 0 && srcMeters >= 0 && srcMeters <= holdBelowM) { mNearHold = true; mHoldTbt = tbt; }   // отправили ближнее значение — дальше ГУ считает сама
             }
             if (tbt > 0 && tbt != mLastTbtSent) { mIcon.invoke(mBus, tbt); mLastTbtSent = tbt; writes++; }
             if (destMeters >= 0 && mDestDist != null) {

@@ -219,6 +219,13 @@ public class MainActivity extends Activity {
             String r = mTestHud.testDist(p[0], p[1]);
             toast(r); mStatus.append("\n" + r);
         }});
+        addBtn(guBox, "HUD: не слать дистанцию ниже порога: выкл / 200 м / 1000 м", new View.OnClickListener() { public void onClick(View v) {
+            int cur = mPrefs.getInt(BridgeService.K_HOLD_M, 200);
+            int next = cur == 0 ? 200 : (cur == 200 ? 1000 : 0);
+            mPrefs.edit().putInt(BridgeService.K_HOLD_M, next).apply();
+            HudOut.holdBelowM = next;
+            toast(next == 0 ? "Порог выкл: шлём дистанцию как раньше" : "Ниже " + next + " м шлём один раз до смены манёвра"); render();
+        }});
         addBtn(guBox, "Скорость (ГУ): GPS / Авто(CAN)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS");
             String nxt = cur.equals("GPS") ? "AUTO_CAN" : "GPS";
@@ -445,6 +452,7 @@ public class MainActivity extends Activity {
               .append(", возраст ").append(age < 0 ? "—" : (age + " мс"))
               .append(", точн ").append(BridgeService.CAR_ACC < 0 ? "—" : (String.format(Locale.US, "%.1f", BridgeService.CAR_ACC) + " м"))
               .append(", спутн ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS)).append('\n');
+            sb.append("не слать ниже: ").append(HudOut.holdBelowM).append(" м\n");
             sb.append("поправка скорости: ").append(BridgeService.SPD_CORR_KMH).append(" км/ч\n");
             sb.append("поправка дистанции HUD: ").append(BridgeService.HUD_DIST_OFS).append(" м\n");
             sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))

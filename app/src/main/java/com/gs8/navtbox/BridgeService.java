@@ -54,6 +54,7 @@ public class BridgeService extends Service {
     public static final String K_PEER   = "peer_ip";
     public static final String K_OFFSET = "test_offset";
     public static final String K_SPD_CORR = "spd_corr_kmh";   // поправка скорости на боксе, км/ч
+    public static final String K_HOLD_M = "hud_hold_m";   // порог «слать один раз», м (0 выкл)
     public static final String K_DIST_OFS = "hud_dist_ofs";   // поправка дистанции на HUD, м (например -30)
     public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
@@ -260,6 +261,7 @@ public class BridgeService extends Service {
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
+        HudOut.holdBelowM = mPrefs.getInt(K_HOLD_M, 200);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
