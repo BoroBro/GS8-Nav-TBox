@@ -82,7 +82,8 @@ public class HudOut {
             }
             mNavOn = true;
             sent++;
-            status = "манёвр: tbt=" + tbt + " " + distMeters + "м (всего " + sent + ")";
+            status = "манёвр: tbt=" + tbt + " " + distMeters + "м -> unit="
+                    + (distMeters <= 1000 ? 1 : 2) + " val=" + scaledDist(distMeters) + " (всего " + sent + ")";
         } catch (Throwable t) {
             Log.w(TAG, "show", t);
             status = "ошибка show: " + t;
@@ -90,13 +91,17 @@ public class HudOut {
     }
 
     /**
-     * Приборка показывает километры с 2 знаками после запятой (напр. "1,29 км"), но ожидает
-     * значение в сотых долях км (т.е. 1.29 км нужно передать как 129, а не как 1290 м).
-     * Баг был: слали сырые метры даже в режиме км -> на экране "12,9 км" вместо "1,29 км" (x10).
-     * В режиме "метры" (<=1000) MeterController ожидает именно метры — не трогаем.
+     * Значение поля дистанции для sendNaviDist / sendNaviDestDistInfo.
+     * <=1000 м: единицы «метры», значение в метрах.
+     * >1000 м: единицы «км», значение в метрах (HUD сам делит на 1000: 12000 -> "12,0 км").
+     * Наблюдение 2026-12-12 на HUD: отправка meters/10 давала 6 км -> "0,6", 12 км -> "1,2",
+     * т.е. делить на 10 для км не нужно. Множитель вынесен в KM_DIV на случай, если приборка
+     * и HUD читают поле по-разному (ранее на приборке сырые метры дали x10: "1290" -> "12,9").
      */
+    static final int KM_DIV = 1;
+
     private static int scaledDist(int meters) {
-        return meters <= 1000 ? meters : Math.round(meters / 10f);
+        return meters <= 1000 ? meters : Math.round(meters / (float) KM_DIV);
     }
 
     /** Погасить вывод (ведение завершено). */
