@@ -225,6 +225,29 @@ public class MainActivity extends Activity {
         Button ofsPlus = new Button(this); ofsPlus.setText("+10"); ofsPlus.setTag("plus"); ofsPlus.setOnClickListener(ofsStep);
         ofsRow.addView(ofsMinus); ofsRow.addView(ofsVal); ofsRow.addView(ofsPlus);
         guBox.addView(ofsRow);
+        // Коэффициент расчёта в ближнем режиме: приборка завышает скорость, поэтому дистанция «кончается» раньше
+        TextView coefTitle = new TextView(this);
+        coefTitle.setText("Коэффициент пути ближнего режима, % (−6: считать на 6% меньше пройденного):");
+        guBox.addView(coefTitle);
+        LinearLayout coefRow = new LinearLayout(this);
+        coefRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView coefVal = new TextView(this);
+        coefVal.setTextSize(20); coefVal.setGravity(android.view.Gravity.CENTER);
+        coefVal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final int[] coef = { mPrefs.getInt(BridgeService.K_NEAR_COEF, 0) };
+        coefVal.setText((coef[0] > 0 ? "+" : "") + coef[0] + " %");
+        View.OnClickListener coefStep = new View.OnClickListener() { public void onClick(View v) {
+            int d = "minus".equals(v.getTag()) ? -1 : 1;
+            coef[0] = Math.max(-30, Math.min(30, coef[0] + d));
+            mPrefs.edit().putInt(BridgeService.K_NEAR_COEF, coef[0]).apply();
+            BridgeService.NEAR_COEF_PCT = coef[0];
+            coefVal.setText((coef[0] > 0 ? "+" : "") + coef[0] + " %");
+            render();
+        }};
+        Button coefMinus = new Button(this); coefMinus.setText("−1%"); coefMinus.setTag("minus"); coefMinus.setOnClickListener(coefStep);
+        Button coefPlus = new Button(this); coefPlus.setText("+1%"); coefPlus.setTag("plus"); coefPlus.setOnClickListener(coefStep);
+        coefRow.addView(coefMinus); coefRow.addView(coefVal); coefRow.addView(coefPlus);
+        guBox.addView(coefRow);
         addBtn(guBox, "ТЕСТ шкалы дистанции HUD: следующая пара (unit,val)", new View.OnClickListener() { public void onClick(View v) {
             // таблица (единицы, значение): смотрите, что показывает HUD/приборка, и сообщайте
             // как у штатной «Карты» (MapProcessor): км-режим (unit=2) принимает СЫРЫЕ МЕТРЫ; затем варианты м/10
@@ -462,6 +485,7 @@ public class MainActivity extends Activity {
               .append(", точн ").append(BridgeService.CAR_ACC < 0 ? "—" : (String.format(Locale.US, "%.1f", BridgeService.CAR_ACC) + " м"))
               .append(", спутн ").append(BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS)).append('\n');
             sb.append("поправка скорости: ").append(BridgeService.SPD_CORR_KMH).append(" км/ч\n");
+            sb.append("коэффициент пути ближнего режима: ").append(BridgeService.NEAR_COEF_PCT).append(" %\n");
             sb.append("поправка дистанции HUD: ").append(BridgeService.HUD_DIST_OFS).append(" м\n");
             sb.append("ближний режим: ").append(BridgeService.NEAR_DBG).append('\n');
             sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))

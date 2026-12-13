@@ -54,6 +54,7 @@ public class BridgeService extends Service {
     public static final String K_PEER   = "peer_ip";
     public static final String K_OFFSET = "test_offset";
     public static final String K_SPD_CORR = "spd_corr_kmh";   // поправка скорости на боксе, км/ч
+    public static final String K_NEAR_COEF = "near_coef_pct"; // коэффициент пройденного пути в ближнем режиме, %
     public static final String K_DIST_OFS = "hud_dist_ofs";   // поправка дистанции на HUD, м (например -30)
     public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
@@ -106,6 +107,7 @@ public class BridgeService extends Service {
     public static volatile long    LAST_PKT_MS = 0;
     public static volatile boolean TEST_OFFSET = false;
     public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
+    public static volatile int     NEAR_COEF_PCT = 0;  // % к пройденному пути ближнего режима (напр. -6: приборка завышает скорость)
     public static volatile int     HUD_DIST_OFS = 0;   // м; прибавляется к дистанции при входе в ближний режим (<=200 м до манёвра)
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
@@ -260,6 +262,7 @@ public class BridgeService extends Service {
         TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
+        NEAR_COEF_PCT = mPrefs.getInt(K_NEAR_COEF, 0);
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
@@ -925,6 +928,8 @@ public class BridgeService extends Service {
     private float   mNearEst = 0f;                   // наша оценка дистанции до манёвра, м (с поправкой)
     private long    mNearLastMs = 0;
     private long    mNearDiffSince = 0;
+    private int     mNearPrevSrc = -1;           // прошлое значение Yango (для определения нового манёвра и «пересечения» 200 м)
+    private int     mNearLastSrc = -1;           // Yango в ближнем режиме: рост = новый манёвр
     public static volatile String NEAR_DBG = "—";   // для экрана статуса
 
     /** Скорость машины, м/с: CAN ГУ (свежая) или скорость из пакета бокса; <0 — нет данных. */
@@ -941,26 +946,37 @@ public class BridgeService extends Service {
      * (на светофоре скорость 0 — дистанция стоит), следим у Yango только за сменой манёвра (без подстраховок: считаем сами).
      */
     private int hudDistance(int srcD, int tbt, long now) {
-        if (srcD < 0) { mNear = false; return srcD; }
+        if (srcD < 0) { mNear = false; mNearPrevSrc = -1; return srcD; }
         if (mNear) {
             float dt = (now - mNearLastMs) / 1000f; mNearLastMs = now;
             float v = nearSpeedMs();
-            if (v > 0.3f && dt > 0f && dt < 2f) mNearEst = Math.max(0f, mNearEst - v * dt);
+            if (v > 0.3f && dt > 0f && dt < 2f) mNearEst = Math.max(0f, mNearEst - v * dt * (1f + NEAR_COEF_PCT / 100f));
             // смена иконки считается новым манёвром, только если держится >1,5 с (CV может мигать стрелкой)
             if (tbt > 0 && mNearTbt > 0 && tbt != mNearTbt) { if (mNearDiffSince == 0) mNearDiffSince = now; }
             else mNearDiffSince = 0;
-            boolean newManeuver = (mNearDiffSince != 0 && now - mNearDiffSince > 1500) || srcD > NEAR_EXIT_M;
-            if (newManeuver) { mNear = false; mNearDiffSince = 0; Log.i(TAG, "near: выход (новый манёвр) src=" + srcD + " tbt=" + tbt); }
+            // у Yango в рамках одного манёвра дистанция только убывает: рост >30 м = уже новый манёвр (даже с той же иконкой и <200 м)
+            boolean grew = mNearLastSrc >= 0 && srcD > mNearLastSrc + 30;
+            mNearLastSrc = srcD;
+            boolean newManeuver = (mNearDiffSince != 0 && now - mNearDiffSince > 1500) || srcD > NEAR_EXIT_M || grew;
+            if (newManeuver) { mNear = false; mNearDiffSince = 0; mNearPrevSrc = -1; Log.i(TAG, "near: выход (новый манёвр) src=" + srcD + " tbt=" + tbt); }
         }
         if (!mNear && srcD <= NEAR_ENTER_M) {
             mNear = true; mNearTbt = tbt; mNearLastMs = now; mNearDiffSince = 0;
-            mNearEst = Math.max(0, srcD + HUD_DIST_OFS);
-            Log.i(TAG, "near: вход src=" + srcD + " поправка=" + HUD_DIST_OFS + " -> " + Math.round(mNearEst) + " tbt=" + tbt);
+            mNearLastSrc = srcD;
+            // поправку применяем только если дистанцию вели сверху через 200 м; новый манёвр, уже показанный <=200 м, берём как есть
+            boolean crossed = mNearPrevSrc > NEAR_ENTER_M;
+            int ofsUsed = crossed ? HUD_DIST_OFS : 0;
+            float est = srcD + ofsUsed;
+            if (est < 10f) est = Math.min(srcD, 10f);   // поправка не должна обнулять близкий манёвр
+            mNearEst = Math.max(0f, est);
+            Log.i(TAG, "near: вход src=" + srcD + (crossed ? " поправка=" + HUD_DIST_OFS : " новый манёвр, без поправки") + " -> " + Math.round(mNearEst) + " tbt=" + tbt);
         }
         NEAR_DBG = (mNear ? "ВКЛ" : "выкл") + " src=" + srcD + " оценка=" + Math.round(mNearEst)
                 + " v=" + String.format(Locale.US, "%.1f", Math.max(0f, nearSpeedMs()) * 3.6f) + " км/ч поправка=" + HUD_DIST_OFS;
         if (mNear && mNearTbt == 0 && tbt > 0) mNearTbt = tbt;
-        return mNear ? Math.round(mNearEst) : srcD;
+        mNearPrevSrc = srcD;
+        // не показываем 0, пока Yango ещё не сменил манёвр (оценка скорости может чуть опережать)
+        return mNear ? Math.max(10, Math.round(mNearEst)) : srcD;
     }
 
     private final Runnable mNavTick = new Runnable() { public void run() {
