@@ -38,7 +38,7 @@ public class OverlayWidget {
     private WindowManager mWm;
     private WindowManager.LayoutParams mLp;
     private LinearLayout mRoot;
-    private TextView mMode, mCoord, mAcc, mSats, mSpd;
+    private TextView mMode, mCoord, mAcc, mSats;
     private GradientDrawable mBg;
     private String mSig = "";
     private boolean mShown = false;
@@ -120,7 +120,6 @@ public class OverlayWidget {
         mRoot.setBackground(mBg);
 
         mMode  = row(16f, boldMono());
-        mSpd   = row(30f, boldMono());
         mCoord = row(12f, null);
         mAcc   = row(12f, null);
         mSats  = row(13f, null);
@@ -140,13 +139,11 @@ public class OverlayWidget {
         float k = size == 3 ? 1.5f : size == 2 ? 1.2f : 1f;
         mBg.setColor(Color.argb(Math.round(255 * alpha / 100f), 8, 12, 18));
         mMode.setTextSize(14f * k);
-        mSpd.setTextSize(14f * k);
         mCoord.setTextSize(14f * k); mAcc.setTextSize(14f * k); mSats.setTextSize(14f * k);
         boolean min = size == 0;
-        mSpd.setVisibility(min ? View.GONE : View.VISIBLE);
         mSats.setVisibility(min || !sats ? View.GONE : View.VISIBLE);
         mCoord.setVisibility(min || !coord ? View.GONE : View.VISIBLE);
-        mAcc.setVisibility(min || !coord ? View.GONE : View.VISIBLE);
+        mAcc.setVisibility(min ? View.GONE : View.VISIBLE);   // точность и скорость показываем всегда (скорость только здесь)
         if (mWm != null && mRoot != null) { try { mWm.updateViewLayout(mRoot, mLp); } catch (Exception ignore) {} }
     }
 
@@ -219,7 +216,6 @@ public class OverlayWidget {
 
         if (lat == 0 && lon == 0) mCoord.setText("координат нет");
         else mCoord.setText(String.format(Locale.US, "%.5f, %.5f", lat, lon));
-        mSpd.setText(spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч");
         mAcc.setText(String.format(Locale.US, "%s   %s",
                 acc > 0 ? ("±" + String.format(Locale.US, "%.1f", acc) + " м") : "± —",
                 spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч"));
