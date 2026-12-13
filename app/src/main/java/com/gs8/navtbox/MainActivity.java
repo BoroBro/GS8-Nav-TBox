@@ -200,6 +200,18 @@ public class MainActivity extends Activity {
             toast("Профиль навигатора: " + nxt);
             render();
         }});
+        addBtn(boxBox, "Yango: скрыть mock (хук Vector/LSPosed) — состояние и инструкция", new View.OnClickListener() { public void onClick(View v) {
+            boolean act = YangoMockHider.isActive();
+            new android.app.AlertDialog.Builder(MainActivity.this)
+                .setTitle("Скрытие mock от Yango")
+                .setMessage("Состояние: " + (act ? "хук АКТИВЕН" : "хук НЕ активен")
+                    + "\n\nБез него Yango через несколько секунд отбрасывает mock-локации и показывает 0 или скорость от вышки."
+                    + "\n\nКак включить (бокс с root, Vector/LSPosed):\n1) Откройте Vector → Модули → «GS8 Nav TBox» → включить."
+                    + "\n2) В области действия отметьте Yango (com.yango.maps.android) и GS8 Nav TBox."
+                    + "\n3) Закройте Yango (остановить) и откройте снова; для индикатора перезапустите и NavTBox."
+                    + "\n\nВыключается там же. Значения координат и скорости хук не меняет, только флаг mock внутри Yango.")
+                .setPositiveButton("OK", null).show();
+        }});
         addBtn(boxBox, "Держать mock всегда (Yango): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
             boolean on = !mPrefs.getBoolean(BridgeService.K_MOCK_STICKY, false);
             mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, on).apply();
