@@ -805,16 +805,21 @@ public class BridgeService extends Service {
         c.setLatitude(b.getLatitude());
         c.setLongitude(b.getLongitude());
         if (b.hasAltitude()) c.setAltitude(b.getAltitude());
-        if (b.hasBearing())  c.setBearing(b.getBearing());
-        if (b.hasSpeed())    c.setSpeed(b.getSpeed());
-        c.setAccuracy(b.hasAccuracy() ? b.getAccuracy() : 5f);
+        boolean coarse = LocationManager.NETWORK_PROVIDER.equals(prov);   // network ведёт себя как настоящие вышки
+        // Настоящий network-фикс (вышки/Wi-Fi) не несёт скорости и курса и грубый (десятки-сотни метров).
+        // Если отдавать в network такой же точный фикс со скоростью, Yango начинает считать его «скоростью
+        // от вышек» и после первых секунд бросает GPS-скорость. Поэтому network делаем грубым и без скорости.
+        if (!coarse && b.hasBearing())  c.setBearing(b.getBearing());
+        if (!coarse && b.hasSpeed())    c.setSpeed(b.getSpeed());
+        float accOut = b.hasAccuracy() ? b.getAccuracy() : 5f;
+        c.setAccuracy(coarse ? Math.max(accOut, 60f) : accOut);
         c.setTime(System.currentTimeMillis());
         c.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
         // Настоящий GNSS-фикс всегда несёт точность скорости/курса и число спутников. Часть приложений
         // (и GMS fused) считает скорость недостоверной и отбрасывает её, если этих полей нет.
         if (Build.VERSION.SDK_INT >= 26) {
-            if (b.hasSpeed())   c.setSpeedAccuracyMetersPerSecond(0.5f);   // скорость от CAN/ГУ — точная
-            if (b.hasBearing()) c.setBearingAccuracyDegrees(5f);
+            if (!coarse && b.hasSpeed())   c.setSpeedAccuracyMetersPerSecond(0.5f);   // скорость от CAN/ГУ — точная
+            if (!coarse && b.hasBearing()) c.setBearingAccuracyDegrees(5f);
             if (b.hasAltitude()) c.setVerticalAccuracyMeters(5f);
         }
         Bundle ex = new Bundle();
