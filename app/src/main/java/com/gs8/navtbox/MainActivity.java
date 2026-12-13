@@ -176,6 +176,23 @@ public class MainActivity extends Activity {
             try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
             catch (Exception e) { toast("Откройте: Настройки → Доступ к уведомлениям"); }
         }});
+        TextView strelkaHint = new TextView(this);
+        strelkaHint.setText("Стрелка не видит скорость? Включите в ней галочку «Внешний GPS» (она отбрасывает mock-координаты и скорость, пока опция выключена).");
+        strelkaHint.setTextSize(13);
+        boxBox.addView(strelkaHint);
+        addBtn(boxBox, "Стрелка: как включить «Внешний GPS»", new View.OnClickListener() { public void onClick(View v) {
+            new android.app.AlertDialog.Builder(MainActivity.this)
+                .setTitle("Стрелка и скорость от машины")
+                .setMessage("Стрелка игнорирует локации от mock-провайдера (так подаётся GPS машины), поэтому скорость в ней не показывается — видны прочерки.\n\n"
+                    + "Решение: в Стрелке откройте «Другие устройства» и включите «Внешний GPS», затем перезапустите службу Стрелки.\n\n"
+                    + "Если такой галочки в списке нет, она скрыта: её нужно один раз включить через настройки Стрелки (ключ settings_Mock=1, нужен root).")
+                .setPositiveButton("Открыть Стрелку", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                    Intent li = getPackageManager().getLaunchIntentForPackage("com.ivolk.StrelkaGPS");
+                    if (li != null) startActivity(li); else toast("Стрелка не установлена");
+                }})
+                .setNegativeButton("Закрыть", null)
+                .show();
+        }});
         addBtn(boxBox, "Профиль навигатора: AUTO / YANDEX / GENERIC", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO");
             String nxt = cur.equals("AUTO") ? "YANDEX" : cur.equals("YANDEX") ? "GENERIC" : "AUTO";

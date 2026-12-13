@@ -54,6 +54,7 @@
             <action android:name="androidx.car.app.CarAppService" />
         </intent>
         <package android:name="com.yango.maps.android" />
+        <package android:name="com.ivolk.StrelkaGPS" />
         <package android:name="ru.yandex.yandexnavi" />
         <package android:name="ru.yandex.yandexmaps" />
     </queries>
