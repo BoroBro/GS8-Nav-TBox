@@ -604,10 +604,11 @@ public class MainActivity extends Activity {
     private boolean setDebug(boolean on) {
         if (on && isMoving()) { toast("На ходу отладка недоступна"); return false; }
         SharedPreferences.Editor e = mPrefs.edit().putBoolean(BridgeService.K_DEBUG, on);
-        if (!on) e.putBoolean(BridgeService.K_SCAP, false).putLong(BridgeService.K_DEBUG_UNTIL, 0);
+        if (!on) e.putBoolean(BridgeService.K_SCAP, false).putBoolean(BridgeService.K_OFFSET, false)
+                  .putBoolean(BridgeService.K_HOST, false).putLong(BridgeService.K_DEBUG_UNTIL, 0);
         e.apply();
         BridgeService.DEBUG_ON = on; Dbg.enabled = on;
-        if (!on) BridgeService.SCAP_ON = false;
+        if (!on) { BridgeService.SCAP_ON = false; BridgeService.TEST_OFFSET = false; BridgeService.HOST_ON = false; }
         apply();
         updateNavDebug();
         if (!on && mPage == PAGE_DEBUG) showPage(PAGE_SETTINGS);
@@ -633,11 +634,6 @@ public class MainActivity extends Activity {
             ui.toggle(mPrefs.getBoolean(BridgeService.K_SCAP, false), new Ui.BoolCb() { public boolean on(boolean v) {
                 mPrefs.edit().putBoolean(BridgeService.K_SCAP, v).apply();
                 BridgeService.SCAP_ON = v && mPrefs.getBoolean(BridgeService.K_DEBUG, false); apply(); return true; }}));
-        if (!mGu) {
-            ui.row(g, "Тест: сдвиг координат +1 км", "Проверка, что навигатор берёт подмену", needMockApp(),
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_OFFSET, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_OFFSET, v).apply(); BridgeService.TEST_OFFSET = v; apply(); return true; }}));
-        }
         final long[] offs = {0, 30 * 60000L, 60 * 60000L};
         ui.row(g, "Выключить отладку само", "Чтобы не забыть",
             ui.segment(new String[]{"Не выключать", "Через 30 мин", "Через час"}, 0, new Ui.IntCb() { public void on(int v) {
@@ -648,6 +644,24 @@ public class MainActivity extends Activity {
                 if (cm != null && mStatus != null) { cm.setPrimaryClip(ClipData.newPlainText("navtbox-log", mStatus.getText())); toast("Скопировано"); } }}),
             ui.button("Очистить", false, new Runnable() { public void run() { mStatus.setText(""); }})));
         leftCol.addView(g);
+
+        if (!mGu) {
+            gap(leftCol);
+            LinearLayout em = ui.group("Эмуляции и опыты");
+            em.addView(ui.text("Не для обычной езды. При выключении отладки всё здесь выключается само.", 16, ui.warn, false));
+            ui.row(em, "Тест: сдвиг координат +1 км", "Проверка, что навигатор берёт подмену", needMockApp(),
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_OFFSET, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_OFFSET, v).apply(); BridgeService.TEST_OFFSET = v; apply(); return true; }}));
+            ui.row(em, "Yango как приложение для авто", "Экспериментально, в работе не подтверждено: Yango должен отдавать маршрут напрямую",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_HOST, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_HOST, v).apply();
+                    BridgeService.HOST_ON = v; apply(); return true; }}));
+            ui.row(em, "Показать карту Yango", "Нужен включённый пункт выше", ui.button("Открыть", false, new Runnable() { public void run() {
+                if (!BridgeService.HOST_ON) { toast("Сначала включите «Yango как приложение для авто»"); return; }
+                startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
+            }}));
+            leftCol.addView(em);
+        }
 
         if (mGu) {
             gap(leftCol);
