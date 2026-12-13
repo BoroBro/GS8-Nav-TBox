@@ -2,11 +2,13 @@ package com.gs8.navtbox;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -14,10 +16,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -25,465 +28,681 @@ import android.widget.Toast;
 
 import java.util.Locale;
 
-/** Тонкий интерфейс: включает режимы и показывает состояние. Вся работа — в BridgeService. */
+/**
+ * NavTBox 3.0: интерфейс «Приборная панель». Слева рейка из трёх разделов (Состояние / Настройки / Для отладки),
+ * справа содержимое. Вся работа остаётся в BridgeService, здесь только показ и настройки.
+ */
 public class MainActivity extends Activity {
     private static final int REQ_PERM = 10;
+    private static final int PAGE_STATUS = 0, PAGE_SETTINGS = 1, PAGE_DEBUG = 2;
 
     private SharedPreferences mPrefs;
-    private EditText mPeerIp;
-    private EditText mCanRaw;
-    private LinearLayout mGuBox, mBoxBox, mCommonBox;
-    private TextView mStatus;
-    private TextView mHookStatus;
+    private Ui ui;
+    private boolean mGu;
+    private int mPage = PAGE_STATUS;
     private final Handler mUi = new Handler(Looper.getMainLooper());
+
+    private FrameLayout mContent;
+    private View[] mPages = new View[3];
+    private LinearLayout[] mNav = new LinearLayout[3];
+    private TextView mNavDebugLabel;
+
+    // Состояние
+    private LinearLayout mBanner; private TextView mBannerDot, mBannerTitle, mBannerSub;
+    private Ui.StatCard[] mCards = new Ui.StatCard[6];
+    private Ui.Toggle[] mPills = new Ui.Toggle[4];
+    // Настройки
+    private EditText mPeerIp;
+    private TextView mChecklistSummary;
+    private LinearLayout mChecklistBox;
+    private TextView mHookTag;
+    private Ui.Toggle mDebugToggle;
+    // Отладка
+    private LinearLayout mDebugLock, mDebugBody;
+    private TextView mStatus, mDebugOffNote;
+    private EditText mCanRaw;
 
     private final Runnable mTick = new Runnable() { public void run() { render(); mUi.postDelayed(this, 1000); } };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         mPrefs = getSharedPreferences(BridgeService.PREFS, MODE_PRIVATE);
+        mGu = HudOut.hasMeter(this);
+        ui = new Ui(this, isDark());
 
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.HORIZONTAL);
+        outer.setBackgroundColor(ui.bg);
 
-        // левая колонка (~40%): кнопки и конфигурация, прокручивается
-        ScrollView sv = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = 16;
-        root.setPadding(pad, pad, pad, pad);
-        sv.addView(root);
-        outer.addView(sv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
+        outer.addView(buildRail(), new LinearLayout.LayoutParams(ui.d(132), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView title = new TextView(this);
-        title.setText("GS8-Nav-TBox — GPS Bridge (v" + appVersion() + ")");
-        title.setTextSize(18);
-        root.addView(title);
+        LinearLayout main = ui.vbox();
+        main.setPadding(ui.d(32), ui.d(18), ui.d(32), ui.d(18));
+        outer.addView(main, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        addBtn(root, "\u2190 Назад (свернуть, к прошлому приложению)", new View.OnClickListener() { public void onClick(View v) {
-            moveTaskToBack(true);
-        }});
+        // шапка
+        LinearLayout top = ui.hbox();
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = ui.text("GS8 Nav TBox · v" + appVersion() + " · " + (mGu ? "это ГУ" : "это бокс"), 20, ui.mut, false);
+        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView back = ui.button("←  Свернуть", false, new Runnable() { public void run() { moveTaskToBack(true); }});
+        back.setBackground(ui.shape(ui.card, 28, ui.line));
+        top.addView(back);
+        main.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.d(64)));
 
-        // переключатель вкладок: ГУ / Бокс / Общие (Task #15)
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
-        final Button tabGu = new Button(this), tabBox = new Button(this), tabCommon = new Button(this);
-        tabGu.setText("ГУ"); tabBox.setText("Бокс"); tabCommon.setText("Общие");
-        tabGu.setAllCaps(false); tabBox.setAllCaps(false); tabCommon.setAllCaps(false);
-        for (Button tb : new Button[]{tabGu, tabBox, tabCommon})
-            tb.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tabs.addView(tabGu); tabs.addView(tabBox); tabs.addView(tabCommon);
-        root.addView(tabs);
+        mContent = new FrameLayout(this);
+        main.addView(mContent, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        final LinearLayout guBox = new LinearLayout(this);
-        final LinearLayout boxBox = new LinearLayout(this);
-        final LinearLayout commonBox = new LinearLayout(this);
-        guBox.setOrientation(LinearLayout.VERTICAL);
-        boxBox.setOrientation(LinearLayout.VERTICAL);
-        commonBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(guBox); root.addView(boxBox); root.addView(commonBox);
-        mGuBox = guBox; mBoxBox = boxBox; mCommonBox = commonBox;
-        tabGu.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab("GU"); }});
-        tabBox.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab("BOX"); }});
-        tabCommon.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab("COMMON"); }});
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        mPeerIp = new EditText(this);
-        mPeerIp.setHint("IP приёмника (бокса) — найдётся сам");
-        mPeerIp.setSingleLine(true);
-        mPeerIp.setText(mPrefs.getString(BridgeService.K_PEER, ""));
-        mPeerIp.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(mPeerIp);
-        Button save = new Button(this);
-        save.setText("Сохранить IP");
-        save.setAllCaps(false);
-        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            mPrefs.edit().putString(BridgeService.K_PEER, mPeerIp.getText().toString().trim()).apply();
-            BridgeService.PEER = mPeerIp.getText().toString().trim();
-            apply(); toast("IP сохранён");
-        }});
-        row.addView(save);
-        commonBox.addView(row);
-
-        addBtn(guBox, "ИСТОЧНИК (ГУ) → UDP: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
-            if (!HudOut.hasMeter(MainActivity.this)) {
-                mPrefs.edit().putBoolean(BridgeService.K_SRC, false).apply();
-                apply(); toast("Это железо — БОКС, источник GPS доступен только на ГУ. Отключено.");
-                return;
-            }
-            boolean on = !mPrefs.getBoolean(BridgeService.K_SRC, false);
-            mPrefs.edit().putBoolean(BridgeService.K_SRC, on).apply();
-            if (on) needPerms();
-            apply(); toast(on ? "Источник включён" : "Источник выключен");
-        }});
-        addBtn(boxBox, "ПРИЁМНИК (бокс) ← арбитр: старт/стоп", new View.OnClickListener() { public void onClick(View v) {
-            if (HudOut.hasMeter(MainActivity.this)) {
-                mPrefs.edit().putBoolean(BridgeService.K_SINK, false).apply();
-                apply(); toast("Это железо — ГУ, приёмник/арбитр доступен только на боксе. Отключено.");
-                return;
-            }
-            boolean on = !mPrefs.getBoolean(BridgeService.K_SINK, false);
-            mPrefs.edit().putBoolean(BridgeService.K_SINK, on).apply();
-            if (on) needPerms();
-            apply(); toast(on ? "Приёмник включён" : "Приёмник выключен");
-        }});
-        addBtn(boxBox, "ТЕСТ: сдвиг +1 км (вкл/выкл)", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_OFFSET, false);
-            mPrefs.edit().putBoolean(BridgeService.K_OFFSET, on).apply();
-            BridgeService.TEST_OFFSET = on;
-            apply(); toast(on ? "Сдвиг +1 км ВКЛ" : "Сдвиг выкл");
-        }});
-        addBtn(boxBox, "Поправка скорости (бокс), км/ч: -5 … +10", new View.OnClickListener() { public void onClick(View v) {
-            int cur = mPrefs.getInt(BridgeService.K_SPD_CORR, 0);
-            int next = cur >= 10 ? -5 : cur + 1;
-            mPrefs.edit().putInt(BridgeService.K_SPD_CORR, next).apply();
-            BridgeService.SPD_CORR_KMH = next;
-            toast("Поправка скорости: " + (next > 0 ? "+" : "") + next + " км/ч"); render();
-        }});
-        addBtn(boxBox, "Сглаживание: выкл / мягкое / среднее / полное", new View.OnClickListener() { public void onClick(View v) {
-            int lvl = (mPrefs.getInt(BridgeService.K_SMOOTH_LVL, 2) + 1) % 4;
-            mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, lvl).apply();
-            BridgeService.SMOOTH_LVL = lvl;
-            BridgeService.SMOOTH = lvl > 0;
-            apply(); toast("Сглаживание: " + BridgeService.smoothName(lvl));
-        }});
-        addBtn(commonBox, "ПЛАШКА поверх окон: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_OVERLAY, false);
-            if (on && !OverlayWidget.canShow(MainActivity.this)) {
-                toast("Нужно разрешение «поверх других приложений»");
-                askOverlayPerm();
-                return;
-            }
-            mPrefs.edit().putBoolean(BridgeService.K_OVERLAY, on).apply();
-            BridgeService.OVERLAY_ON = on;
-            apply(); toast(on ? "Плашка включена — тащи пальцем" : "Плашка скрыта");
-        }});
-        addBtn(commonBox, "Разрешение «поверх других приложений»", new View.OnClickListener() { public void onClick(View v) {
-            askOverlayPerm();
-        }});
-        addBtn(commonBox, "Настройки локации", new View.OnClickListener() { public void onClick(View v) {
-            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-        }});
-        addBtn(commonBox, "Настройки разработчика (mock-приложение)", new View.OnClickListener() { public void onClick(View v) {
-            try { startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
-            catch (Exception e) { toast("Откройте «Для разработчиков» вручную"); }
-        }});
-        addBtn(commonBox, "Батарея: снять ограничения для приложения", new View.OnClickListener() { public void onClick(View v) {
-            try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
-            catch (Exception e) { toast("Настройка недоступна"); }
-        }});
-        addBtn(boxBox, "Доступ к уведомлениям (чтение манёвров)", new View.OnClickListener() { public void onClick(View v) {
-            try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
-            catch (Exception e) { toast("Откройте: Настройки → Доступ к уведомлениям"); }
-        }});
-        TextView strelkaHint = new TextView(this);
-        strelkaHint.setText("Стрелка не видит скорость? Включите в ней галочку «Внешний GPS» (она отбрасывает mock-координаты и скорость, пока опция выключена).");
-        strelkaHint.setTextSize(13);
-        boxBox.addView(strelkaHint);
-        addBtn(boxBox, "Стрелка: как включить «Внешний GPS»", new View.OnClickListener() { public void onClick(View v) {
-            new android.app.AlertDialog.Builder(MainActivity.this)
-                .setTitle("Стрелка и скорость от машины")
-                .setMessage("Стрелка игнорирует локации от mock-провайдера (так подаётся GPS машины), поэтому скорость в ней не показывается — видны прочерки.\n\n"
-                    + "Решение: в Стрелке откройте «Другие устройства» и включите «Внешний GPS», затем перезапустите службу Стрелки.\n\n"
-                    + "Если такой галочки в списке нет, она скрыта: её нужно один раз включить через настройки Стрелки (ключ settings_Mock=1, нужен root).")
-                .setPositiveButton("Открыть Стрелку", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
-                    Intent li = getPackageManager().getLaunchIntentForPackage("com.ivolk.StrelkaGPS");
-                    if (li != null) startActivity(li); else toast("Стрелка не установлена");
-                }})
-                .setNegativeButton("Закрыть", null)
-                .show();
-        }});
-        addBtn(boxBox, "Профиль навигатора: AUTO / YANDEX / GENERIC", new View.OnClickListener() { public void onClick(View v) {
-            String cur = mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO");
-            String nxt = cur.equals("AUTO") ? "YANDEX" : cur.equals("YANDEX") ? "GENERIC" : "AUTO";
-            mPrefs.edit().putString(BridgeService.K_NAV_PROFILE, nxt).apply();
-            toast("Профиль навигатора: " + nxt);
-            render();
-        }});
-        mHookStatus = new TextView(this);
-        mHookStatus.setTextSize(16);
-        mHookStatus.setPadding(0, 8, 0, 8);
-        boxBox.addView(mHookStatus);
-        updateHookStatus();
-        addBtn(boxBox, "Yango: скрыть mock (хук Vector/LSPosed) — инструкция", new View.OnClickListener() { public void onClick(View v) {
-            boolean act = hookAlive();
-            new android.app.AlertDialog.Builder(MainActivity.this)
-                .setTitle("Скрытие mock от Yango")
-                .setMessage("Состояние: " + (act ? "хук АКТИВЕН" : "хук НЕ активен")
-                    + "\n\nБез него Yango через несколько секунд отбрасывает mock-локации и показывает 0 или скорость от вышки."
-                    + "\n\nКак включить (бокс с root, Vector/LSPosed):\n1) Откройте Vector → Модули → «GS8 Nav TBox» → включить."
-                    + "\n2) В области действия отметьте только Yango (com.yango.maps.android)."
-                    + "\n3) Закройте Yango (остановить) и откройте снова: через несколько секунд статус станет «АКТИВЕН»."
-                    + "\n\nВыключается там же. Значения координат и скорости хук не меняет, только флаг mock внутри Yango.")
-                .setPositiveButton("OK", null).show();
-        }});
-        addBtn(boxBox, "Держать mock всегда (Yango): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_MOCK_STICKY, false);
-            mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, on).apply();
-            BridgeService.MOCK_STICKY = on;
-            toast(on ? "Mock держим всегда: при сбое фида ГУ не откатываемся на сотовые вышки"
-                     : "Mock снимается при потере или плохом фиде ГУ (как раньше)");
-        }});
-        addBtn(boxBox, "Источник координат и скорости: Авто / Только ГУ / Только бокс", new View.OnClickListener() { public void onClick(View v) {
-            String cur = mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO");
-            String nxt = cur.equals("AUTO") ? "CAR" : cur.equals("CAR") ? "BOX" : "AUTO";
-            mPrefs.edit().putString(BridgeService.K_SRC_MODE, nxt).apply();
-            BridgeService.SRC_MODE = nxt;
-            apply();
-            toast(nxt.equals("AUTO") ? "Авто: сам выбирает ГУ или бокс (см. «Арбитр»)"
-                : nxt.equals("CAR") ? "Только ГУ (машина): без возврата на GPS бокса"
-                : "Только бокс: свой GPS бокса, данные ГУ не подставляются");
-            render();
-        }});
-        addBtn(boxBox, "Арбитр для режима Авто: ГУ-приоритет / BEST (больше спутников)", new View.OnClickListener() { public void onClick(View v) {
-            String cur = mPrefs.getString(BridgeService.K_ARB_MODE, "HU");
-            String nxt = cur.equals("HU") ? "BEST" : "HU";
-            mPrefs.edit().putString(BridgeService.K_ARB_MODE, nxt).apply();
-            BridgeService.ARB_MODE = nxt;
-            apply();
-            toast("Арбитр: " + (nxt.equals("HU") ? "ГУ-приоритет" : "BEST (по спутникам)"));
-        }});
-        addBtn(guBox, "Вывод манёвров на HUD (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_HUD, false);
-            if (on && !HudOut.hasMeter(MainActivity.this)) {
-                toast("Это не ГУ: MeterController не найден — вывод на HUD тут недоступен");
-                return;
-            }
-            mPrefs.edit().putBoolean(BridgeService.K_HUD, on).apply();
-            apply();
-            toast(on ? "Вывод на HUD включён" : "Вывод на HUD выключен");
-            render();
-        }});
-        // Поправка дистанции HUD: удобный степпер «−10 / значение / +10» (берётся при входе в последние 200 м)
-        TextView ofsTitle = new TextView(this);
-        ofsTitle.setText("Поправка дистанции HUD, м (при входе в последние 200 м: Yango 200 − 30 = 170):");
-        guBox.addView(ofsTitle);
-        LinearLayout ofsRow = new LinearLayout(this);
-        ofsRow.setOrientation(LinearLayout.HORIZONTAL);
-        final TextView ofsVal = new TextView(this);
-        ofsVal.setTextSize(20); ofsVal.setGravity(android.view.Gravity.CENTER);
-        ofsVal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final int[] ofs = { mPrefs.getInt(BridgeService.K_DIST_OFS, 0) };
-        ofsVal.setText((ofs[0] > 0 ? "+" : "") + ofs[0] + " м");
-        View.OnClickListener ofsStep = new View.OnClickListener() { public void onClick(View v) {
-            int d = "minus".equals(v.getTag()) ? -10 : 10;
-            ofs[0] = Math.max(-150, Math.min(100, ofs[0] + d));
-            mPrefs.edit().putInt(BridgeService.K_DIST_OFS, ofs[0]).apply();
-            BridgeService.HUD_DIST_OFS = ofs[0];
-            ofsVal.setText((ofs[0] > 0 ? "+" : "") + ofs[0] + " м");
-            render();
-        }};
-        Button ofsMinus = new Button(this); ofsMinus.setText("−10"); ofsMinus.setTag("minus"); ofsMinus.setOnClickListener(ofsStep);
-        Button ofsPlus = new Button(this); ofsPlus.setText("+10"); ofsPlus.setTag("plus"); ofsPlus.setOnClickListener(ofsStep);
-        ofsRow.addView(ofsMinus); ofsRow.addView(ofsVal); ofsRow.addView(ofsPlus);
-        guBox.addView(ofsRow);
-        addBtn(guBox, "Ближний режим: считать дистанцию до манёвра самим — вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_NEAR_ON, true);
-            mPrefs.edit().putBoolean(BridgeService.K_NEAR_ON, on).apply();
-            BridgeService.NEAR_ON = on;
-            toast(on ? "Ближний режим включён" : "Ближний режим выключен: на HUD дистанция Yango как есть");
-            render();
-        }});
-        TextView thrTitle = new TextView(this);
-        thrTitle.setText("Включать ближний режим, когда до манёвра меньше, м (50–350, шаг 50):");
-        guBox.addView(thrTitle);
-        LinearLayout thrRow = new LinearLayout(this);
-        thrRow.setOrientation(LinearLayout.HORIZONTAL);
-        final TextView thrVal = new TextView(this);
-        thrVal.setTextSize(20); thrVal.setGravity(android.view.Gravity.CENTER);
-        thrVal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final int[] thr = { Math.max(50, Math.min(350, mPrefs.getInt(BridgeService.K_NEAR_THR, 200))) };
-        thrVal.setText(thr[0] + " м");
-        View.OnClickListener thrStep = new View.OnClickListener() { public void onClick(View v) {
-            int d = "minus".equals(v.getTag()) ? -50 : 50;
-            thr[0] = Math.max(50, Math.min(350, thr[0] + d));
-            mPrefs.edit().putInt(BridgeService.K_NEAR_THR, thr[0]).apply();
-            BridgeService.NEAR_THR_M = thr[0];
-            thrVal.setText(thr[0] + " м");
-            render();
-        }};
-        Button thrMinus = new Button(this); thrMinus.setText("−50"); thrMinus.setTag("minus"); thrMinus.setOnClickListener(thrStep);
-        Button thrPlus = new Button(this); thrPlus.setText("+50"); thrPlus.setTag("plus"); thrPlus.setOnClickListener(thrStep);
-        thrRow.addView(thrMinus); thrRow.addView(thrVal); thrRow.addView(thrPlus);
-        guBox.addView(thrRow);
-        // Коэффициент расчёта в ближнем режиме: приборка завышает скорость, поэтому дистанция «кончается» раньше
-        TextView coefTitle = new TextView(this);
-        coefTitle.setText("Коэффициент пути ближнего режима, % (−6: считать на 6% меньше пройденного):");
-        guBox.addView(coefTitle);
-        LinearLayout coefRow = new LinearLayout(this);
-        coefRow.setOrientation(LinearLayout.HORIZONTAL);
-        final TextView coefVal = new TextView(this);
-        coefVal.setTextSize(20); coefVal.setGravity(android.view.Gravity.CENTER);
-        coefVal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final int[] coef = { mPrefs.getInt(BridgeService.K_NEAR_COEF, 0) };
-        coefVal.setText((coef[0] > 0 ? "+" : "") + coef[0] + " %");
-        View.OnClickListener coefStep = new View.OnClickListener() { public void onClick(View v) {
-            int d = "minus".equals(v.getTag()) ? -1 : 1;
-            coef[0] = Math.max(-30, Math.min(30, coef[0] + d));
-            mPrefs.edit().putInt(BridgeService.K_NEAR_COEF, coef[0]).apply();
-            BridgeService.NEAR_COEF_PCT = coef[0];
-            coefVal.setText((coef[0] > 0 ? "+" : "") + coef[0] + " %");
-            render();
-        }};
-        Button coefMinus = new Button(this); coefMinus.setText("−1%"); coefMinus.setTag("minus"); coefMinus.setOnClickListener(coefStep);
-        Button coefPlus = new Button(this); coefPlus.setText("+1%"); coefPlus.setTag("plus"); coefPlus.setOnClickListener(coefStep);
-        coefRow.addView(coefMinus); coefRow.addView(coefVal); coefRow.addView(coefPlus);
-        guBox.addView(coefRow);
-        addBtn(guBox, "ТЕСТ шкалы дистанции HUD: следующая пара (unit,val)", new View.OnClickListener() { public void onClick(View v) {
-            // таблица (единицы, значение): смотрите, что показывает HUD/приборка, и сообщайте
-            // как у штатной «Карты» (MapProcessor): км-режим (unit=2) принимает СЫРЫЕ МЕТРЫ; затем варианты м/10
-            final int[][] t = {{2,1400},{2,2300},{2,2400},{2,3000},{2,6000},{2,12000},{2,23000},
-                               {2,140},{2,230},{2,300},{2,600},{2,1200},{1,100},{1,50}};
-            if (mTestHud == null) { mTestHud = new HudOut(); mTestHud.init(MainActivity.this); }
-            int[] p = t[mTestIdx % t.length]; mTestIdx++;
-            String r = mTestHud.testDist(p[0], p[1]);
-            toast(r); mStatus.append("\n" + r);
-        }});
-        addBtn(guBox, "Скорость (ГУ): GPS / Авто(CAN)", new View.OnClickListener() { public void onClick(View v) {
-            String cur = mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS");
-            String nxt = cur.equals("GPS") ? "AUTO_CAN" : "GPS";
-            if (nxt.equals("AUTO_CAN") && !CanBridge.hasCanService(MainActivity.this)) {
-                toast("Это не ГУ: ZHCanService не найден — CAN-скорость тут недоступна");
-                return;
-            }
-            mPrefs.edit().putString(BridgeService.K_SPEED_SOURCE, nxt).apply();
-            apply();
-            toast("Источник скорости: " + nxt);
-            render();
-        }});
-        {
-            LinearLayout canRow = new LinearLayout(this);
-            canRow.setOrientation(LinearLayout.HORIZONTAL);
-            mCanRaw = new EditText(this);
-            mCanRaw.setHint("raw 0..31 (TSR_SpdLimit)");
-            mCanRaw.setSingleLine(true);
-            mCanRaw.setText("0");
-            mCanRaw.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            canRow.addView(mCanRaw);
-            Button minus = new Button(this);
-            minus.setText("-1"); minus.setAllCaps(false);
-            minus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) - 1));
-            }});
-            canRow.addView(minus);
-            Button plus = new Button(this);
-            plus.setText("+1"); plus.setAllCaps(false);
-            plus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) + 1));
-            }});
-            canRow.addView(plus);
-            guBox.addView(canRow);
-        }
-        addBtn(guBox, "ДИАГНОСТИКА CAN: записать TSR_SpdLimit = значение выше", new View.OnClickListener() { public void onClick(View v) {
-            if (!CanBridge.hasCanService(MainActivity.this)) {
-                toast("Это не ГУ: ZHCanService не найден"); return;
-            }
-            int n = parseIntOr(mCanRaw.getText().toString(), 0);
-            boolean ok = BridgeService.CAN.setTsrSpeedLimitRaw(MainActivity.this, n);
-            toast((ok ? "Отправлено: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus);
-            render();
-        }});
-        addBtn(guBox, "ДИАГНОСТИКА CAN: включить TSR (мастер-тумблер 531)", new View.OnClickListener() { public void onClick(View v) {
-            if (!CanBridge.hasCanService(MainActivity.this)) {
-                toast("Это не ГУ: ZHCanService не найден"); return;
-            }
-            boolean ok = BridgeService.CAN.setTsrSwitch(MainActivity.this, 1);
-            toast((ok ? "TSR включён: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus);
-            render();
-        }});
-        addBtn(guBox, "ДИАГНОСТИКА CAN: полный пакет (TSR+zone+type+unit+значение выше)", new View.OnClickListener() { public void onClick(View v) {
-            if (!CanBridge.hasCanService(MainActivity.this)) {
-                toast("Это не ГУ: ZHCanService не найден"); return;
-            }
-            int n = parseIntOr(mCanRaw.getText().toString(), 0);
-            boolean ok = BridgeService.CAN.setTsrSpeedLimitFull(MainActivity.this, n, 0, 0, 0);
-            toast((ok ? "Пакет отправлен: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus);
-            render();
-        }});
-
-        addBtn(guBox, "Озвучка манёвров (ГУ): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_TTS, false);
-            mPrefs.edit().putBoolean(BridgeService.K_TTS, on).apply();
-            BridgeService.TTS_ON = on;
-            apply(); toast(on ? "Озвучка включена" : "Озвучка выключена"); render();
-        }});
-        addBtn(guBox, "Удержание финиша на HUD: 0/3/5/7/10/15 с", new View.OnClickListener() { public void onClick(View v) {
-            int[] opt = {0,3,5,7,10,15};
-            int cur = mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7);
-            int idx = 0; for (int i = 0; i < opt.length; i++) if (opt[i] == cur) { idx = i; break; }
-            int nxt = opt[(idx + 1) % opt.length];
-            mPrefs.edit().putInt(BridgeService.K_FINISH_HOLD_S, nxt).apply();
-            BridgeService.FINISH_HOLD_S = nxt;
-            apply(); toast("Удержание финиша: " + nxt + " с"); render();
-        }});
-        addBtn(boxBox, "Чтение с экрана (accessibility): открыть настройку", new View.OnClickListener() { public void onClick(View v) {
-            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-            catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
-        }});
-
-        addBtn(boxBox, "Сбор кадров экрана (диагностика): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_SCAP, false);
-            mPrefs.edit().putBoolean(BridgeService.K_SCAP, on).apply();
-            BridgeService.SCAP_ON = on;
-            apply(); toast(on ? "Сбор кадров включён (нужен accessibility на боксе)" : "Сбор кадров выключен"); render();
-        }});
-        addBtn(boxBox, "Манёвры по скриншоту (CV, бокс): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_SCREEN, false);
-            mPrefs.edit().putBoolean(BridgeService.K_SCREEN, on).apply();
-            BridgeService.SCREEN_ON = on;
-            apply(); toast(on ? "CV-манёвры включены (нужен root на боксе)" : "CV-манёвры выключены"); render();
-        }});
-        addBtn(boxBox, "Хост Yango (Car App) на боксе: вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_HOST, false);
-            mPrefs.edit().putBoolean(BridgeService.K_HOST, on).apply();
-            BridgeService.HOST_ON = on;
-            apply(); toast(on ? "Хост Yango включён" : "Хост выключен"); render();
-        }});
-        addBtn(boxBox, "Показать карту Yango (хост) — управляемая", new View.OnClickListener() { public void onClick(View v) {
-            if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
-            startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
-        }});
-        mStatus = new TextView(this);
-        mStatus.setTypeface(Typeface.MONOSPACE);
-        mStatus.setTextColor(Color.parseColor("#00E676"));
-        mStatus.setBackgroundColor(Color.parseColor("#101010"));
-        mStatus.setPadding(pad, pad, pad, pad);
-        mStatus.setTextSize(12);
-
-        // правая колонка (~60%): лог во всю высоту, прокручивается независимо
-        ScrollView logSv = new ScrollView(this);
-        logSv.addView(mStatus);
-        outer.addView(logSv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 60f));
+        mPages[PAGE_STATUS] = buildStatusPage();
+        mPages[PAGE_SETTINGS] = buildSettingsPage();
+        mPages[PAGE_DEBUG] = buildDebugPage();
+        for (View v : mPages) mContent.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(outer);
-        showTab(HudOut.hasMeter(this) ? "GU" : "BOX");
+        showPage(PAGE_STATUS);
         needPerms();
         apply();
     }
 
-    /** Task #15: показать одну из трёх вкладок настроек, остальные скрыть. */
-    private void showTab(String which) {
-        if (mGuBox == null) return;
-        mGuBox.setVisibility("GU".equals(which) ? View.VISIBLE : View.GONE);
-        mBoxBox.setVisibility("BOX".equals(which) ? View.VISIBLE : View.GONE);
-        mCommonBox.setVisibility("COMMON".equals(which) ? View.VISIBLE : View.GONE);
+    // ------------------------------------------------------------------ тема
+
+    private boolean isDark() {
+        String t = mPrefs.getString(BridgeService.K_THEME, "AUTO");
+        if ("DARK".equals(t)) return true;
+        if ("LIGHT".equals(t)) return false;
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private void addBtn(LinearLayout root, String label, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        root.addView(b);
+    // ------------------------------------------------------------------ рейка
+
+    private View buildRail() {
+        LinearLayout rail = ui.vbox();
+        rail.setBackgroundColor(ui.rail);
+        rail.setGravity(Gravity.CENTER_HORIZONTAL);
+        rail.setPadding(0, ui.d(20), 0, ui.d(20));
+        String[] icons = {"◉", "⚙", "▤"};
+        String[] names = {"Состояние", "Настройки", "Для отладки"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            LinearLayout n = ui.vbox();
+            n.setGravity(Gravity.CENTER);
+            n.addView(ui.text(icons[i], 34, ui.mut, false));
+            TextView l = ui.text(names[i], 17, ui.mut, false);
+            l.setPadding(0, ui.d(6), 0, 0);
+            n.addView(l);
+            if (i == PAGE_DEBUG) mNavDebugLabel = l;
+            n.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showPage(idx); }});
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ui.d(108), ui.d(96));
+            lp.bottomMargin = ui.d(14);
+            rail.addView(n, lp);
+            mNav[i] = n;
+        }
+        return rail;
     }
 
-    /** Открывает системный экран выдачи разрешения «поверх других приложений». */
+    private void showPage(int p) {
+        if (p == PAGE_DEBUG && !mPrefs.getBoolean(BridgeService.K_DEBUG, false)) {
+            // раздел скрыт, пока режим отладки выключен
+            toast("Режим отладки выключен: включите его в Настройках → Система");
+            p = PAGE_SETTINGS;
+        }
+        mPage = p;
+        for (int i = 0; i < 3; i++) {
+            mPages[i].setVisibility(i == p ? View.VISIBLE : View.GONE);
+            boolean on = i == p;
+            mNav[i].setBackground(on ? ui.shape(ui.mix(ui.acc, ui.rail, 0.18f), 20, 0) : null);
+            int col = on ? ui.acc : ui.mut;
+            ((TextView) mNav[i].getChildAt(0)).setTextColor(col);
+            ((TextView) mNav[i].getChildAt(1)).setTextColor(col);
+        }
+        updateNavDebug();
+        render();
+    }
+
+    private void updateNavDebug() {
+        boolean dbg = mPrefs.getBoolean(BridgeService.K_DEBUG, false);
+        mNav[PAGE_DEBUG].setAlpha(dbg ? 1f : 0.4f);
+    }
+
+    // ------------------------------------------------------------------ экран «Состояние»
+
+    private View buildStatusPage() {
+        LinearLayout page = ui.vbox();
+
+        mBanner = ui.hbox();
+        mBanner.setGravity(Gravity.CENTER_VERTICAL);
+        mBanner.setPadding(ui.d(32), ui.d(20), ui.d(32), ui.d(20));
+        mBannerDot = ui.text("●", 36, ui.ok, false);
+        mBanner.addView(mBannerDot);
+        LinearLayout bt = ui.vbox();
+        bt.setPadding(ui.d(22), 0, 0, 0);
+        mBannerTitle = ui.text("", 34, ui.tx, true);
+        mBannerSub = ui.text("", 20, ui.mut, false);
+        mBannerSub.setPadding(0, ui.d(4), 0, 0);
+        bt.addView(mBannerTitle); bt.addView(mBannerSub);
+        mBanner.addView(bt);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = ui.d(8); bp.bottomMargin = ui.d(16);
+        page.addView(mBanner, bp);
+
+        String[] titles = {"Связь с ГУ", "Откуда координаты", "Скорость", "Манёвры на HUD", "Голосовые подсказки", "Чтение навигатора"};
+        if (mGu) titles[0] = "Связь с боксом";
+        LinearLayout grid = ui.vbox();
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = ui.hbox();
+            for (int c = 0; c < 3; c++) {
+                Ui.StatCard sc = ui.statCard(titles[r * 3 + c]);
+                mCards[r * 3 + c] = sc;
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                if (c > 0) cp.leftMargin = ui.d(18);
+                row.addView(sc.view, cp);
+            }
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            if (r > 0) rp.topMargin = ui.d(18);
+            grid.addView(row, rp);
+        }
+        page.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // большие переключатели-«таблетки»
+        LinearLayout pills = ui.hbox();
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            LinearLayout pill = ui.hbox();
+            pill.setGravity(Gravity.CENTER_VERTICAL);
+            pill.setBackground(ui.shape(ui.card, 44, ui.line));
+            pill.setPadding(ui.d(30), 0, ui.d(14), 0);
+            TextView lab = ui.text(pillLabel(i), 23, ui.tx, false);
+            pill.addView(lab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Ui.Toggle t = ui.toggle(pillState(i), new Ui.BoolCb() { public boolean on(boolean v) { return setPill(idx, v); }});
+            mPills[i] = t;
+            pill.addView(t);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, ui.d(88), 1f);
+            if (i > 0) pp.leftMargin = ui.d(18);
+            pills.addView(pill, pp);
+            if (!pillVisible(i)) pill.setVisibility(View.GONE);
+        }
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pl.topMargin = ui.d(16);
+        page.addView(pills, pl);
+        return page;
+    }
+
+    // таблетки: 0 роль (источник/приёмник), 1 HUD (ГУ) / координаты с машины (бокс), 2 озвучка (ГУ) / CV (бокс), 3 виджет
+    private String pillLabel(int i) {
+        switch (i) {
+            case 0: return mGu ? "Передавать координаты на бокс" : "Приёмник координат";
+            case 1: return mGu ? "Манёвры на HUD" : "Брать координаты с машины";
+            case 2: return mGu ? "Голос" : "Манёвры по экрану (CV)";
+            default: return "Виджет на экране";
+        }
+    }
+    private boolean pillVisible(int i) { return true; }
+    private boolean pillState(int i) {
+        switch (i) {
+            case 0: return mPrefs.getBoolean(mGu ? BridgeService.K_SRC : BridgeService.K_SINK, false);
+            case 1: return mGu ? mPrefs.getBoolean(BridgeService.K_HUD, false) : !"BOX".equals(mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO"));
+            case 2: return mGu ? mPrefs.getBoolean(BridgeService.K_TTS, false) : mPrefs.getBoolean(BridgeService.K_SCREEN, false);
+            default: return mPrefs.getBoolean(BridgeService.K_OVERLAY, false);
+        }
+    }
+    private boolean setPill(int i, boolean v) {
+        switch (i) {
+            case 0: return mGu ? setSource(v) : setSink(v);
+            case 1: return mGu ? setHud(v) : setSrcMode(v ? "AUTO" : "BOX");
+            case 2: return mGu ? setTts(v) : setCv(v);
+            default: return setOverlay(v);
+        }
+    }
+
+    // ------------------------------------------------------------------ действия-переключатели (с проверками как раньше)
+
+    private boolean setSource(boolean on) {
+        if (on && !HudOut.hasMeter(this)) { toast("Это бокс: источник GPS доступен только на ГУ"); return false; }
+        mPrefs.edit().putBoolean(BridgeService.K_SRC, on).apply();
+        if (on) needPerms();
+        apply(); return true;
+    }
+    private boolean setSink(boolean on) {
+        if (on && HudOut.hasMeter(this)) { toast("Это ГУ: приёмник доступен только на боксе"); return false; }
+        mPrefs.edit().putBoolean(BridgeService.K_SINK, on).apply();
+        if (on) needPerms();
+        apply(); return true;
+    }
+    private boolean setHud(boolean on) {
+        if (on && !HudOut.hasMeter(this)) { toast("Это не ГУ: MeterController не найден — HUD тут недоступен"); return false; }
+        mPrefs.edit().putBoolean(BridgeService.K_HUD, on).apply();
+        apply(); return true;
+    }
+    private boolean setTts(boolean on) {
+        mPrefs.edit().putBoolean(BridgeService.K_TTS, on).apply();
+        BridgeService.TTS_ON = on;
+        apply(); return true;
+    }
+    private boolean setCv(boolean on) {
+        mPrefs.edit().putBoolean(BridgeService.K_SCREEN, on).apply();
+        BridgeService.SCREEN_ON = on;
+        apply(); if (on) toast("Нужен root на боксе"); return true;
+    }
+    private boolean setSrcMode(String m) {
+        mPrefs.edit().putString(BridgeService.K_SRC_MODE, m).apply();
+        BridgeService.SRC_MODE = m;
+        apply(); return true;
+    }
+    private boolean setOverlay(boolean on) {
+        if (on && !OverlayWidget.canShow(this)) {
+            toast("Нужно разрешение «поверх других приложений»");
+            askOverlayPerm();
+            return false;
+        }
+        mPrefs.edit().putBoolean(BridgeService.K_OVERLAY, on).apply();
+        BridgeService.OVERLAY_ON = on;
+        apply(); return true;
+    }
+
+    // ------------------------------------------------------------------ экран «Настройки»
+
+    private ScrollView scroll(View inner) {
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(inner, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
+    private void gap(LinearLayout col) {
+        col.addView(new View(this), new LinearLayout.LayoutParams(1, ui.d(16)));
+    }
+
+    private View buildSettingsPage() {
+        LinearLayout cols = ui.hbox();
+        cols.setPadding(0, ui.d(8), 0, ui.d(8));
+        LinearLayout left = ui.vbox(), right = ui.vbox();
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        l2.leftMargin = ui.d(18);
+        cols.addView(left, l1); cols.addView(right, l2);
+
+        // ---------- Роль и связь
+        LinearLayout g = ui.group("Роль и связь");
+        if (mGu) {
+            ui.row(g, "Передавать координаты на бокс", "ГУ — источник GPS и скорости",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_SRC, false), new Ui.BoolCb() { public boolean on(boolean v) { return setSource(v); }}));
+        } else {
+            ui.row(g, "Принимать координаты (приёмник)", "Бокс получает GPS машины и отдаёт его навигатору",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_SINK, false), new Ui.BoolCb() { public boolean on(boolean v) { return setSink(v); }}));
+        }
+        LinearLayout ipBox = ui.hbox();
+        ipBox.setGravity(Gravity.CENTER_VERTICAL);
+        mPeerIp = new EditText(this);
+        mPeerIp.setHint("найдётся сам");
+        mPeerIp.setSingleLine(true);
+        mPeerIp.setTextColor(ui.tx); mPeerIp.setHintTextColor(ui.mut);
+        mPeerIp.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, ui.d(21));
+        mPeerIp.setText(mPrefs.getString(BridgeService.K_PEER, ""));
+        mPeerIp.setBackground(ui.shape(ui.bg, 16, 0));
+        mPeerIp.setPadding(ui.d(16), 0, ui.d(16), 0);
+        ipBox.addView(mPeerIp, new LinearLayout.LayoutParams(ui.d(230), ui.d(56)));
+        TextView ipSave = ui.button("Сохранить", true, new Runnable() { public void run() {
+            String ip = mPeerIp.getText().toString().trim();
+            mPrefs.edit().putString(BridgeService.K_PEER, ip).apply();
+            BridgeService.PEER = ip;
+            apply(); toast("IP сохранён");
+        }});
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.d(56));
+        sp.leftMargin = ui.d(10);
+        ipBox.addView(ipSave, sp);
+        ui.row(g, mGu ? "IP бокса" : "IP головного устройства", "Обычно находится сам; вручную — если связи нет", ipBox);
+        left.addView(g); gap(left);
+
+        if (!mGu) {
+            // ---------- Координаты (бокс)
+            g = ui.group("Координаты");
+            final String[] sm = {"AUTO", "CAR", "BOX"};
+            int si = indexOf(sm, mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO"));
+            ui.row(g, "Источник координат и скорости", "Авто сам выбирает между машиной и боксом",
+                ui.segment(new String[]{"Авто", "Только ГУ", "Только бокс"}, si, new Ui.IntCb() { public void on(int v) { setSrcMode(sm[v]); }}));
+            final String[] am = {"HU", "BEST"};
+            ui.row(g, "Если у машины и бокса разные данные", "Кому доверять в режиме «Авто»",
+                ui.segment(new String[]{"Машине", "Лучшему по спутникам"}, indexOf(am, mPrefs.getString(BridgeService.K_ARB_MODE, "HU")), new Ui.IntCb() { public void on(int v) {
+                    mPrefs.edit().putString(BridgeService.K_ARB_MODE, am[v]).apply();
+                    BridgeService.ARB_MODE = am[v]; apply();
+                }}));
+            ui.row(g, "Плавное движение по карте", "Достраивает позицию между обновлениями",
+                ui.segment(new String[]{"Выкл", "Слабо", "Средне", "Сильно"}, mPrefs.getInt(BridgeService.K_SMOOTH_LVL, 2), new Ui.IntCb() { public void on(int v) {
+                    mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, v).apply();
+                    BridgeService.SMOOTH_LVL = v; BridgeService.SMOOTH = v > 0; apply();
+                }}));
+            ui.row(g, "Держать подмену координат всегда", "Yango не уходит на сотовые вышки при сбое связи с ГУ",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_MOCK_STICKY, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, v).apply();
+                    BridgeService.MOCK_STICKY = v; return true;
+                }}));
+            final Ui.Stepper sc = ui.stepper(signed(mPrefs.getInt(BridgeService.K_SPD_CORR, 0)) + " км/ч", null, null);
+            ui.row(g, "Поправка скорости", "Если показания расходятся с приборкой (−5…+10 км/ч)", stepperView(sc.view, new Runnable() { public void run() {
+                int c = Math.max(-5, mPrefs.getInt(BridgeService.K_SPD_CORR, 0) - 1);
+                mPrefs.edit().putInt(BridgeService.K_SPD_CORR, c).apply(); BridgeService.SPD_CORR_KMH = c;
+                sc.value.setText(signed(c) + " км/ч");
+            }}, new Runnable() { public void run() {
+                int c = Math.min(10, mPrefs.getInt(BridgeService.K_SPD_CORR, 0) + 1);
+                mPrefs.edit().putInt(BridgeService.K_SPD_CORR, c).apply(); BridgeService.SPD_CORR_KMH = c;
+                sc.value.setText(signed(c) + " км/ч");
+            }}));
+            left.addView(g); gap(left);
+
+            // ---------- Чтение навигатора (бокс)
+            g = ui.group("Чтение навигатора");
+            final String[] np = {"AUTO", "YANDEX", "GENERIC"};
+            ui.row(g, "Какой навигатор", "Откуда брать повороты",
+                ui.segment(new String[]{"Авто", "Yango", "Другой"}, indexOf(np, mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO")), new Ui.IntCb() { public void on(int v) {
+                    mPrefs.edit().putString(BridgeService.K_NAV_PROFILE, np[v]).apply();
+                }}));
+            ui.row(g, "Доступ к уведомлениям", "Нужен, чтобы читать повороты Yango",
+                ui.button("Открыть", false, new Runnable() { public void run() {
+                    try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
+                    catch (Exception e) { toast("Откройте: Настройки → Доступ к уведомлениям"); }
+                }}));
+            ui.row(g, "Чтение с экрана (спец. возможности)", "Запасной способ чтения поворотов",
+                ui.button("Открыть", false, new Runnable() { public void run() {
+                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                    catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
+                }}));
+            ui.row(g, "Манёвры по скриншоту (CV)", "Нужен root на боксе",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_SCREEN, false), new Ui.BoolCb() { public boolean on(boolean v) { return setCv(v); }}));
+            ui.row(g, "Хост Yango (Car App)", "Yango как приложение для авто на боксе",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_HOST, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_HOST, v).apply();
+                    BridgeService.HOST_ON = v; apply(); return true;
+                }}));
+            ui.row(g, "Показать карту Yango", "Управляемая карта хоста (сначала включите хост)",
+                ui.button("Открыть", false, new Runnable() { public void run() {
+                    if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
+                    startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
+                }}));
+            mHookTag = ui.tag("", Ui.OFF);
+            ui.row(g, "Скрытие подмены от Yango (хук)", "Модуль в Vector/LSPosed, область: только Yango", mHookTag);
+            mHookTag.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHookHelp(); }});
+            ui.row(g, "Скорость в «Стрелке»", "Как включить «Внешний GPS»",
+                ui.button("Инструкция", false, new Runnable() { public void run() { showStrelkaHelp(); }}));
+            left.addView(g); gap(left);
+        } else {
+            // ---------- Манёвры на HUD (ГУ)
+            g = ui.group("Манёвры на HUD");
+            ui.row(g, "Показывать манёвры на HUD", "Вывод на приборную панель",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_HUD, false), new Ui.BoolCb() { public boolean on(boolean v) { return setHud(v); }}));
+            ui.row(g, "Голосовые подсказки поворотов", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS, false), new Ui.BoolCb() { public boolean on(boolean v) { return setTts(v); }}));
+            final int[] hold = {0, 3, 5, 7, 10, 15};
+            int hi = 3; int curH = mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7);
+            for (int i = 0; i < hold.length; i++) if (hold[i] == curH) hi = i;
+            ui.row(g, "Сколько держать «Вы прибыли»", null,
+                ui.segment(new String[]{"Нет", "3 с", "5 с", "7 с", "10 с", "15 с"}, hi, new Ui.IntCb() { public void on(int v) {
+                    mPrefs.edit().putInt(BridgeService.K_FINISH_HOLD_S, hold[v]).apply();
+                    BridgeService.FINISH_HOLD_S = hold[v]; apply();
+                }}));
+            ui.row(g, "Откуда брать скорость", "GPS или шина CAN машины",
+                ui.segment(new String[]{"GPS", "С машины (CAN)"}, "AUTO_CAN".equals(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")) ? 1 : 0, new Ui.IntCb() { public void on(int v) {
+                    if (v == 1 && !CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: CAN-скорость тут недоступна"); return; }
+                    mPrefs.edit().putString(BridgeService.K_SPEED_SOURCE, v == 1 ? "AUTO_CAN" : "GPS").apply(); apply();
+                }}));
+            final Ui.Stepper ds = ui.stepper(signed(mPrefs.getInt(BridgeService.K_DIST_OFS, 0)) + " м", null, null);
+            ui.row(g, "Поправка дистанции", "При входе в последние 200 м: Yango 200 − 30 = 170", stepperView(ds.view, new Runnable() { public void run() {
+                int c = Math.max(-150, mPrefs.getInt(BridgeService.K_DIST_OFS, 0) - 10);
+                mPrefs.edit().putInt(BridgeService.K_DIST_OFS, c).apply(); BridgeService.HUD_DIST_OFS = c;
+                ds.value.setText(signed(c) + " м");
+            }}, new Runnable() { public void run() {
+                int c = Math.min(100, mPrefs.getInt(BridgeService.K_DIST_OFS, 0) + 10);
+                mPrefs.edit().putInt(BridgeService.K_DIST_OFS, c).apply(); BridgeService.HUD_DIST_OFS = c;
+                ds.value.setText(signed(c) + " м");
+            }}));
+            left.addView(g); gap(left);
+
+            // ---------- Ближний режим манёвров
+            g = ui.group("Ближний режим манёвров");
+            ui.row(g, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_NEAR_ON, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_NEAR_ON, v).apply(); BridgeService.NEAR_ON = v; return true;
+                }}));
+            final Ui.Stepper ts = ui.stepper(Math.max(50, Math.min(350, mPrefs.getInt(BridgeService.K_NEAR_THR, 200))) + " м", null, null);
+            ui.row(g, "Включать, когда до манёвра меньше", "50–350 м, шаг 50", stepperView(ts.view, new Runnable() { public void run() {
+                int c = Math.max(50, Math.min(350, mPrefs.getInt(BridgeService.K_NEAR_THR, 200)) - 50);
+                mPrefs.edit().putInt(BridgeService.K_NEAR_THR, c).apply(); BridgeService.NEAR_THR_M = c;
+                ts.value.setText(c + " м");
+            }}, new Runnable() { public void run() {
+                int c = Math.min(350, Math.max(50, mPrefs.getInt(BridgeService.K_NEAR_THR, 200)) + 50);
+                mPrefs.edit().putInt(BridgeService.K_NEAR_THR, c).apply(); BridgeService.NEAR_THR_M = c;
+                ts.value.setText(c + " м");
+            }}));
+            final Ui.Stepper cs = ui.stepper(signed(mPrefs.getInt(BridgeService.K_NEAR_COEF, 0)) + " %", null, null);
+            ui.row(g, "Коэффициент пути", "−6: считать на 6 % меньше пройденного (приборка завышает скорость)", stepperView(cs.view, new Runnable() { public void run() {
+                int c = Math.max(-30, mPrefs.getInt(BridgeService.K_NEAR_COEF, 0) - 1);
+                mPrefs.edit().putInt(BridgeService.K_NEAR_COEF, c).apply(); BridgeService.NEAR_COEF_PCT = c;
+                cs.value.setText(signed(c) + " %");
+            }}, new Runnable() { public void run() {
+                int c = Math.min(30, mPrefs.getInt(BridgeService.K_NEAR_COEF, 0) + 1);
+                mPrefs.edit().putInt(BridgeService.K_NEAR_COEF, c).apply(); BridgeService.NEAR_COEF_PCT = c;
+                cs.value.setText(signed(c) + " %");
+            }}));
+            left.addView(g); gap(left);
+        }
+
+        // ---------- Виджет
+        g = ui.group("Виджет");
+        mWidgetToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_OVERLAY, false), new Ui.BoolCb() { public boolean on(boolean v) { return setOverlay(v); }});
+        ui.row(g, "Виджет поверх окон", "Маленькое окно со статусом; тащится пальцем, тап открывает приложение", mWidgetToggle);
+        ui.row(g, "Размер", null,
+            ui.segment(new String[]{"Точка", "Малый", "Средний", "Крупный"}, mPrefs.getInt(BridgeService.K_OVL_SIZE, 1), new Ui.IntCb() { public void on(int v) {
+                mPrefs.edit().putInt(BridgeService.K_OVL_SIZE, v).apply();
+            }}));
+        final Ui.Stepper as = ui.stepper(mPrefs.getInt(BridgeService.K_OVL_ALPHA, 80) + " %", null, null);
+        ui.row(g, "Непрозрачность", "30–100 %", stepperView(as.view, new Runnable() { public void run() {
+            int c = Math.max(30, mPrefs.getInt(BridgeService.K_OVL_ALPHA, 80) - 10);
+            mPrefs.edit().putInt(BridgeService.K_OVL_ALPHA, c).apply(); as.value.setText(c + " %");
+        }}, new Runnable() { public void run() {
+            int c = Math.min(100, mPrefs.getInt(BridgeService.K_OVL_ALPHA, 80) + 10);
+            mPrefs.edit().putInt(BridgeService.K_OVL_ALPHA, c).apply(); as.value.setText(c + " %");
+        }}));
+        ui.row(g, "Показывать спутники", null,
+            ui.toggle(mPrefs.getBoolean(BridgeService.K_OVL_SATS, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                mPrefs.edit().putBoolean(BridgeService.K_OVL_SATS, v).apply(); return true; }}));
+        ui.row(g, "Показывать координаты и точность", null,
+            ui.toggle(mPrefs.getBoolean(BridgeService.K_OVL_COORD, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                mPrefs.edit().putBoolean(BridgeService.K_OVL_COORD, v).apply(); return true; }}));
+        ui.row(g, "Разрешение «поверх других приложений»", null,
+            ui.button("Открыть", false, new Runnable() { public void run() { askOverlayPerm(); }}));
+        right.addView(g); gap(right);
+
+        // ---------- Система
+        g = ui.group("Система");
+        ui.row(g, "Тема", "Авто: ночью тёмная",
+            ui.segment(new String[]{"Авто", "Светлая", "Тёмная"}, indexOf(new String[]{"AUTO", "LIGHT", "DARK"}, mPrefs.getString(BridgeService.K_THEME, "AUTO")), new Ui.IntCb() { public void on(int v) {
+                mPrefs.edit().putString(BridgeService.K_THEME, new String[]{"AUTO", "LIGHT", "DARK"}[v]).apply();
+                recreate();
+            }}));
+        mChecklistSummary = ui.tag("", Ui.OK);
+        ui.row(g, "Всё ли готово к работе", "Разрешения и настройки системы", mChecklistSummary);
+        mChecklistBox = ui.vbox();
+        g.addView(mChecklistBox);
+        ui.row(g, "Настройки локации", null, ui.button("Открыть", false, new Runnable() { public void run() {
+            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); }}));
+        ui.row(g, "Настройки разработчика", "Выбор приложения для подмены координат", ui.button("Открыть", false, new Runnable() { public void run() {
+            try { startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
+            catch (Exception e) { toast("Откройте «Для разработчиков» вручную"); } }}));
+        ui.row(g, "Батарея без ограничений", "Чтобы система не усыпляла приложение", ui.button("Открыть", false, new Runnable() { public void run() {
+            try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+            catch (Exception e) { toast("Настройка недоступна"); } }}));
+        mDebugToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_DEBUG, false), new Ui.BoolCb() { public boolean on(boolean v) { return setDebug(v); }});
+        ui.row(g, "Режим отладки", "Логи и кадры экрана. Нагружают процессор и забивают диск; на ходу недоступен", mDebugToggle);
+        right.addView(g); gap(right);
+
+        return scroll(cols);
+    }
+
+    private Ui.Toggle mWidgetToggle;
+
+    private LinearLayout stepperView(LinearLayout stepperRoot, final Runnable minus, final Runnable plus) {
+        // первый и последний дочерние элементы степпера — кнопки − и +
+        stepperRoot.getChildAt(0).setOnClickListener(new View.OnClickListener() { public void onClick(View v) { minus.run(); }});
+        stepperRoot.getChildAt(2).setOnClickListener(new View.OnClickListener() { public void onClick(View v) { plus.run(); }});
+        return stepperRoot;
+    }
+
+    private static int indexOf(String[] a, String s) {
+        for (int i = 0; i < a.length; i++) if (a[i].equals(s)) return i;
+        return 0;
+    }
+    private static String signed(int v) { return (v > 0 ? "+" : "") + v; }
+
+    private boolean isMoving() {
+        float v = Math.max(Math.max(BridgeService.EFF_SPD, BridgeService.CAR_SPD), BridgeService.RAW_SPD);
+        return v > 1.4f;   // ~5 км/ч
+    }
+
+    private boolean setDebug(boolean on) {
+        if (on && isMoving()) { toast("На ходу отладка недоступна"); return false; }
+        SharedPreferences.Editor e = mPrefs.edit().putBoolean(BridgeService.K_DEBUG, on);
+        if (!on) e.putBoolean(BridgeService.K_SCAP, false).putLong(BridgeService.K_DEBUG_UNTIL, 0);
+        e.apply();
+        BridgeService.DEBUG_ON = on; Dbg.enabled = on;
+        if (!on) BridgeService.SCAP_ON = false;
+        apply();
+        updateNavDebug();
+        if (!on && mPage == PAGE_DEBUG) showPage(PAGE_SETTINGS);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ экран «Для отладки»
+
+    private View buildDebugPage() {
+        LinearLayout page = ui.vbox();
+        mDebugLock = ui.hbox();
+        mDebugLock.setGravity(Gravity.CENTER_VERTICAL);
+        mDebugLock.setBackground(ui.shape(ui.mix(ui.warn, ui.card, 0.16f), 24, ui.warn));
+        mDebugLock.setPadding(ui.d(32), ui.d(22), ui.d(32), ui.d(22));
+        mDebugLock.addView(ui.text("Отладка недоступна, пока машина едет. Остановитесь, чтобы продолжить.", 26, ui.tx, true));
+        mDebugLock.setVisibility(View.GONE);
+        page.addView(mDebugLock);
+
+        mDebugBody = ui.hbox();
+        LinearLayout leftCol = ui.vbox();
+        LinearLayout g = ui.group("Инструменты");
+        ui.row(g, "Сбор кадров экрана", "Нужен accessibility на боксе. Занимает диск",
+            ui.toggle(mPrefs.getBoolean(BridgeService.K_SCAP, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                mPrefs.edit().putBoolean(BridgeService.K_SCAP, v).apply();
+                BridgeService.SCAP_ON = v && mPrefs.getBoolean(BridgeService.K_DEBUG, false); apply(); return true; }}));
+        if (!mGu) {
+            ui.row(g, "Тест: сдвиг координат +1 км", "Проверка, что навигатор берёт подмену",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_OFFSET, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_OFFSET, v).apply(); BridgeService.TEST_OFFSET = v; apply(); return true; }}));
+        }
+        final long[] offs = {0, 30 * 60000L, 60 * 60000L};
+        ui.row(g, "Выключить отладку само", "Чтобы не забыть",
+            ui.segment(new String[]{"Не выключать", "Через 30 мин", "Через час"}, 0, new Ui.IntCb() { public void on(int v) {
+                mPrefs.edit().putLong(BridgeService.K_DEBUG_UNTIL, offs[v] == 0 ? 0 : System.currentTimeMillis() + offs[v]).apply(); }}));
+        ui.row(g, "Журнал", "Копировать в буфер или очистить окно", hboxOf(
+            ui.button("Копировать", false, new Runnable() { public void run() {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && mStatus != null) { cm.setPrimaryClip(ClipData.newPlainText("navtbox-log", mStatus.getText())); toast("Скопировано"); } }}),
+            ui.button("Очистить", false, new Runnable() { public void run() { mStatus.setText(""); }})));
+        leftCol.addView(g);
+
+        if (mGu) {
+            gap(leftCol);
+            LinearLayout can = ui.group("Опыты с CAN (знаки TSR)");
+            mCanRaw = new EditText(this);
+            mCanRaw.setSingleLine(true); mCanRaw.setText("0");
+            mCanRaw.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+            mCanRaw.setTextColor(ui.tx); mCanRaw.setBackground(ui.shape(ui.bg, 16, 0));
+            mCanRaw.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, ui.d(21));
+            mCanRaw.setGravity(Gravity.CENTER);
+            LinearLayout cr = ui.hbox();
+            cr.setGravity(Gravity.CENTER_VERTICAL);
+            cr.addView(ui.button("−1", false, new Runnable() { public void run() { mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) - 1)); }}), new LinearLayout.LayoutParams(ui.d(76), ui.d(56)));
+            cr.addView(mCanRaw, new LinearLayout.LayoutParams(ui.d(100), ui.d(56)));
+            cr.addView(ui.button("+1", false, new Runnable() { public void run() { mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) + 1)); }}), new LinearLayout.LayoutParams(ui.d(76), ui.d(56)));
+            ui.row(can, "Значение raw 0..31", "TSR_SpdLimit", cr);
+            ui.row(can, "Записать TSR_SpdLimit", "Значение выше", ui.button("Отправить", false, new Runnable() { public void run() {
+                if (!CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: ZHCanService не найден"); return; }
+                boolean ok = BridgeService.CAN.setTsrSpeedLimitRaw(MainActivity.this, parseIntOr(mCanRaw.getText().toString(), 0));
+                toast((ok ? "Отправлено: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus); }}));
+            ui.row(can, "Включить TSR (тумблер 531)", null, ui.button("Включить", false, new Runnable() { public void run() {
+                if (!CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: ZHCanService не найден"); return; }
+                boolean ok = BridgeService.CAN.setTsrSwitch(MainActivity.this, 1);
+                toast((ok ? "TSR включён: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus); }}));
+            ui.row(can, "Полный пакет", "TSR + zone + type + unit + значение", ui.button("Отправить", false, new Runnable() { public void run() {
+                if (!CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: ZHCanService не найден"); return; }
+                boolean ok = BridgeService.CAN.setTsrSpeedLimitFull(MainActivity.this, parseIntOr(mCanRaw.getText().toString(), 0), 0, 0, 0);
+                toast((ok ? "Пакет отправлен: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus); }}));
+            ui.row(can, "Тест шкалы дистанции HUD", "Следующая пара (unit, значение)", ui.button("Дальше", false, new Runnable() { public void run() {
+                final int[][] t = {{2,1400},{2,2300},{2,2400},{2,3000},{2,6000},{2,12000},{2,23000},
+                                   {2,140},{2,230},{2,300},{2,600},{2,1200},{1,100},{1,50}};
+                if (mTestHud == null) { mTestHud = new HudOut(); mTestHud.init(MainActivity.this); }
+                int[] p = t[mTestIdx % t.length]; mTestIdx++;
+                String r = mTestHud.testDist(p[0], p[1]);
+                toast(r); mStatus.append("\n" + r); }}));
+            leftCol.addView(can);
+        }
+        LinearLayout.LayoutParams lc = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 40f);
+        mDebugBody.addView(scroll(leftCol), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 40f));
+
+        mStatus = new TextView(this);
+        mStatus.setTypeface(Typeface.MONOSPACE);
+        mStatus.setTextColor(0xFF00E676);
+        mStatus.setBackgroundColor(0xFF101010);
+        mStatus.setPadding(ui.d(16), ui.d(16), ui.d(16), ui.d(16));
+        mStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, ui.d(14));
+        ScrollView logSv = new ScrollView(this);
+        logSv.addView(mStatus);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 60f);
+        rp.leftMargin = ui.d(18);
+        mDebugBody.addView(logSv, rp);
+        page.addView(mDebugBody, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return page;
+    }
+
+    private LinearLayout hboxOf(View... vs) {
+        LinearLayout h = ui.hbox();
+        for (int i = 0; i < vs.length; i++) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.d(56));
+            if (i > 0) p.leftMargin = ui.d(10);
+            h.addView(vs[i], p);
+        }
+        return h;
+    }
+
+    // ------------------------------------------------------------------ подсказки
+
+    private void showHookHelp() {
+        boolean act = hookAlive();
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Скрытие подмены от Yango")
+            .setMessage("Состояние: " + (act ? "хук АКТИВЕН" : "хук НЕ активен")
+                + "\n\nБез него Yango через несколько секунд отбрасывает подменные локации и показывает 0 или скорость от вышки."
+                + "\n\nКак включить (бокс с root, Vector/LSPosed):\n1) Откройте Vector → Модули → «GS8 Nav TBox» → включить."
+                + "\n2) В области действия отметьте только Yango (com.yango.maps.android)."
+                + "\n3) Закройте Yango (остановить) и откройте снова: через несколько секунд статус станет «АКТИВЕН»."
+                + "\n\nВыключается там же. Значения координат и скорости хук не меняет, только флаг mock внутри Yango.")
+            .setPositiveButton("OK", null).show();
+    }
+
+    private void showStrelkaHelp() {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Стрелка и скорость от машины")
+            .setMessage("Стрелка игнорирует локации от mock-провайдера (так подаётся GPS машины), поэтому скорость в ней не показывается — видны прочерки.\n\n"
+                + "Решение: в Стрелке откройте «Другие устройства» и включите «Внешний GPS», затем перезапустите службу Стрелки.\n\n"
+                + "Если такой галочки в списке нет, она скрыта: её нужно один раз включить через настройки Стрелки (ключ settings_Mock=1, нужен root).")
+            .setPositiveButton("Открыть Стрелку", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                Intent li = getPackageManager().getLaunchIntentForPackage("com.ivolk.StrelkaGPS");
+                if (li != null) startActivity(li); else toast("Стрелка не установлена");
+            }})
+            .setNegativeButton("Закрыть", null)
+            .show();
+    }
+
+    // ------------------------------------------------------------------ разрешения
+
     private void askOverlayPerm() {
         if (OverlayWidget.canShow(this)) { toast("Разрешение уже есть"); return; }
         try {
-            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    android.net.Uri.parse("package:" + getPackageName()));
+            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + getPackageName()));
             startActivity(i);
         } catch (Exception e) {
             try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)); }
@@ -517,19 +736,163 @@ public class MainActivity extends Activity {
         return t > 0 && System.currentTimeMillis() - t < 20000;
     }
 
-    private void updateHookStatus() {
-        if (mHookStatus == null) return;
-        if (hookAlive()) {
-            mHookStatus.setText("Хук скрытия mock в Yango: АКТИВЕН ✓");
-            mHookStatus.setTextColor(0xFF2E7D32);
-        } else {
-            mHookStatus.setText("Хук скрытия mock в Yango: НЕ подтверждён (включите модуль в Vector и откройте Yango)");
-            mHookStatus.setTextColor(0xFFC62828);
+    // ------------------------------------------------------------------ обновление раз в секунду
+
+    private void render() {
+        if (ui == null || mCards[0] == null) return;
+        boolean dbgOn = mPrefs.getBoolean(BridgeService.K_DEBUG, false);
+        long until = mPrefs.getLong(BridgeService.K_DEBUG_UNTIL, 0);
+        if (dbgOn && until > 0 && System.currentTimeMillis() > until) { setDebug(false); mDebugToggle.set(false); dbgOn = false; }
+        if (dbgOn && isMoving()) { /* раздел блокируется ниже, сбор не останавливаем */ }
+
+        if (mHookTag != null) {
+            boolean a = hookAlive();
+            mHookTag.setText(a ? "✓ Активен" : "! Не подтверждён");
+            mHookTag.setTextColor(ui.levelColor(a ? Ui.OK : Ui.WARN));
+            mHookTag.setBackground(ui.shape(ui.mix(ui.levelColor(a ? Ui.OK : Ui.WARN), ui.card, 0.16f), 14, 0));
+        }
+        if (mPage == PAGE_STATUS) renderStatus();
+        if (mPage == PAGE_SETTINGS) renderChecklist();
+        if (mPage == PAGE_DEBUG) {
+            boolean mv = isMoving();
+            mDebugLock.setVisibility(mv ? View.VISIBLE : View.GONE);
+            mDebugBody.setVisibility(mv ? View.GONE : View.VISIBLE);
+            if (!mv && dbgOn) mStatus.setText(buildLog());
         }
     }
 
-    private void render() {
-        updateHookStatus();
+    private void renderStatus() {
+        boolean src = mPrefs.getBoolean(BridgeService.K_SRC, false);
+        boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
+        boolean car = BridgeService.MOCK_ACTIVE;
+        long now = SystemClock.elapsedRealtime();
+        long pktAge = BridgeService.LAST_PKT_MS == 0 ? -1 : now - BridgeService.LAST_PKT_MS;
+        boolean hud = mPrefs.getBoolean(BridgeService.K_HUD, false);
+
+        // баннер
+        int lvl; String t, s;
+        if (!BridgeService.RUNNING || (!src && !sink)) {
+            lvl = Ui.OFF; t = "Мост выключен"; s = mGu ? "Включите передачу координат на бокс в таблетках ниже" : "Включите приёмник координат в таблетках ниже";
+        } else if (mGu) {
+            boolean sending = BridgeService.SRC_SENT > 0;
+            lvl = sending ? Ui.OK : Ui.WARN;
+            t = sending ? "ГУ передаёт координаты на бокс" : "Ждём связи с боксом";
+            s = (hud ? "манёвры идут на приборную панель" : "вывод манёвров на HUD выключен") + " · послано пакетов " + BridgeService.SRC_SENT;
+        } else if (car) {
+            lvl = Ui.OK; t = "Навигатор получает координаты машины";
+            s = "Всё работает · связь с ГУ " + fmtAge(pktAge);
+        } else {
+            lvl = Ui.WARN; t = "Сейчас используется GPS бокса";
+            s = BridgeService.REASON == null || BridgeService.REASON.isEmpty() ? "координаты машины не поступают" : BridgeService.REASON;
+        }
+        mBannerDot.setTextColor(ui.levelColor(lvl));
+        mBannerTitle.setText(t); mBannerSub.setText(s);
+        mBanner.setBackground(lvl == Ui.OFF ? ui.shape(ui.card, 24, ui.line) : ui.shape(ui.mix(ui.levelColor(lvl), ui.card, 0.16f), 24, ui.levelColor(lvl)));
+
+        // 0 связь
+        if (mGu) {
+            ui.setStat(mCards[0], src ? (BridgeService.SRC_SENT > 0 ? Ui.OK : Ui.WARN) : Ui.OFF,
+                src ? (BridgeService.SRC_SENT > 0 ? "Идёт" : "Ждём") : "Выкл", null,
+                "адресат: " + (BridgeService.PEER.isEmpty() ? "поиск (broadcast)" : BridgeService.PEER));
+        } else {
+            boolean fresh = pktAge >= 0 && pktAge < 3000;
+            ui.setStat(mCards[0], !sink ? Ui.OFF : fresh ? Ui.OK : Ui.ERR,
+                !sink ? "Выкл" : fresh ? "Есть" : "Нет", fresh ? fmtAge(pktAge) : null,
+                "пакетов от ГУ: " + BridgeService.SINK_RECV);
+        }
+        // 1 координаты
+        String carSats = BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS);
+        if (mGu) {
+            ui.setStat(mCards[1], BridgeService.OWN_USED >= 4 ? Ui.OK : Ui.WARN, "Со спутников ГУ", null,
+                "в фиксе " + BridgeService.OWN_USED + " из " + BridgeService.OWN_VIEW + " видимых");
+        } else {
+            ui.setStat(mCards[1], !sink ? Ui.OFF : car ? Ui.OK : Ui.WARN, !sink ? "—" : car ? "С машины" : "Свои, бокса", null,
+                "спутников: машина " + carSats + " · бокс " + BridgeService.OWN_USED
+                + (BridgeService.CAR_ACC >= 0 ? String.format(Locale.US, " · ±%.0f м", BridgeService.CAR_ACC) : ""));
+        }
+        // 2 скорость
+        float spd = mGu ? BridgeService.EFF_SPD : (car ? BridgeService.CAR_SPD : BridgeService.EFF_SPD);
+        String canNote = mGu && "AUTO_CAN".equals(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")) ? "берём с машины (CAN)" : "по GPS";
+        ui.setStat(mCards[2], spd >= 0 ? Ui.OK : Ui.OFF, spd >= 0 ? String.format(Locale.US, "%.0f", spd * 3.6f) : "—", "км/ч", canNote);
+        // 3 HUD
+        if (mGu) {
+            boolean avail = HudOut.available;
+            ui.setStat(mCards[3], !hud ? Ui.OFF : avail ? Ui.OK : Ui.ERR, !hud ? "Выкл" : avail ? "Идут" : "Нет связи", null,
+                "послано манёвров: " + BridgeService.BNAV_TX + (BridgeService.BNAV_MS != 0 ? " · " + BridgeService.BNAV_DIST + " м" : ""));
+        } else {
+            boolean has = BridgeService.NAV_COUNT > 0;
+            ui.setStat(mCards[3], has ? Ui.OK : Ui.OFF, has ? "Идут" : "Нет данных", null,
+                has ? "последний: «" + BridgeService.NAV_ACTION + "» через " + BridgeService.NAV_DIST + " м" : "навигатор пока не прислал манёвров");
+        }
+        // 4 голос
+        boolean tts = mPrefs.getBoolean(BridgeService.K_TTS, false);
+        ui.setStat(mCards[4], tts ? Ui.OK : Ui.OFF, tts ? "Включены" : "Выключены", null,
+            "финиш держится на HUD " + mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7) + " с");
+        // 5 навигатор
+        if (mGu) {
+            ui.setStat(mCards[5], BridgeService.BNAV_RX_CNT > 0 ? Ui.OK : Ui.OFF, "Манёвры с бокса", null, "принято: " + BridgeService.BNAV_RX_CNT);
+        } else {
+            boolean ln = NavNotificationListener.connected;
+            String prof = mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO");
+            ui.setStat(mCards[5], ln ? Ui.OK : Ui.WARN, "AUTO".equals(prof) ? "Авто" : "YANDEX".equals(prof) ? "Yango" : "Другой", null,
+                ln ? "повороты берём из уведомлений" : "нет доступа к уведомлениям");
+        }
+        // таблетки
+        for (int i = 0; i < 4; i++) mPills[i].set(pillState(i));
+        if (mWidgetToggle != null) mWidgetToggle.set(mPrefs.getBoolean(BridgeService.K_OVERLAY, false));
+        updateNavDebug();
+    }
+
+    private void renderChecklist() {
+        if (mChecklistBox == null) return;
+        mChecklistBox.removeAllViews();
+        int bad = 0;
+        boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (!fine) bad++;
+        addCheck("Геолокация", fine, new Runnable() { public void run() { needPerms(); }});
+        if (Build.VERSION.SDK_INT >= 29) {
+            boolean bg = checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION") == PackageManager.PERMISSION_GRANTED;
+            if (!bg) bad++;
+            addCheck("Геолокация в фоне («Разрешать всегда»)", bg, new Runnable() { public void run() {
+                try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName()))); }
+                catch (Exception e) { toast("Откройте настройки приложения"); } }});
+        }
+        if (mPrefs.getBoolean(BridgeService.K_OVERLAY, false)) {
+            boolean ov = OverlayWidget.canShow(this);
+            if (!ov) bad++;
+            addCheck("Поверх других приложений (для виджета)", ov, new Runnable() { public void run() { askOverlayPerm(); }});
+        }
+        if (!mGu) {
+            boolean ln = NavNotificationListener.connected;
+            if (!ln) bad++;
+            addCheck("Доступ к уведомлениям (чтение поворотов)", ln, new Runnable() { public void run() {
+                try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); } catch (Exception e) { toast("Настройки → Доступ к уведомлениям"); } }});
+        }
+        mChecklistSummary.setText(bad == 0 ? "✓ Всё готово" : "! Исправить: " + bad);
+        int lv = bad == 0 ? Ui.OK : Ui.WARN;
+        mChecklistSummary.setTextColor(ui.levelColor(lv));
+        mChecklistSummary.setBackground(ui.shape(ui.mix(ui.levelColor(lv), ui.card, 0.16f), 14, 0));
+    }
+
+    private void addCheck(String name, boolean ok, final Runnable fix) {
+        LinearLayout r = ui.hbox();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(ui.d(56));
+        TextView mark = ui.text(ok ? "✓" : "!", 22, ui.levelColor(ok ? Ui.OK : Ui.WARN), true);
+        mark.setMinWidth(ui.d(36));
+        r.addView(mark);
+        r.addView(ui.text(name, 19, ok ? ui.mut : ui.tx, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (!ok) r.addView(ui.button("Открыть", false, fix), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.d(48)));
+        mChecklistBox.addView(r);
+    }
+
+    private static String fmtAge(long ms) {
+        if (ms < 0) return "—";
+        return String.format(Locale.US, "%.1f с назад", ms / 1000f);
+    }
+
+    /** Подробный журнал — только в режиме отладки. */
+    private String buildLog() {
         StringBuilder sb = new StringBuilder();
         boolean src  = mPrefs.getBoolean(BridgeService.K_SRC, false);
         boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
@@ -719,7 +1082,8 @@ public class MainActivity extends Activity {
         sb.append('\n');
         if (!BridgeService.DIAG_FILE.isEmpty()) sb.append("файл: ").append(BridgeService.DIAG_FILE).append('\n');
 
-        mStatus.setText(sb.toString());
+        if (Dbg.enabled) sb.append("\n—— ЖУРНАЛ ——\n").append(Dbg.tail(150));
+        return sb.toString();
     }
 
     private String appVersion() {

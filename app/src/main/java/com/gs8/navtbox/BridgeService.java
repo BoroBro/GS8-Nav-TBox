@@ -67,6 +67,14 @@ public class BridgeService extends Service {
     public static final String K_NEAR_ON  = "near_on";         // ближний режим: считать дистанцию до манёвра самим
     public static final String K_NEAR_THR = "near_thr_m";      // порог входа в ближний режим, м
     public static final String K_MOCK_STICKY = "mock_sticky";  // не снимать mock при потере/ухудшении фида ГУ
+    public static final String K_DEBUG = "debug_on";           // режим отладки (логи, кадры, диаг-канал); по умолчанию выкл
+    public static final String K_DEBUG_UNTIL = "debug_until";  // wall-clock мс автоотключения отладки (0 = до ручного выключения)
+    public static final String K_THEME = "ui_theme";           // AUTO / LIGHT / DARK
+    public static final String K_OVL_SIZE = "ovl_size";        // 0 минимум, 1 малый, 2 средний, 3 крупный
+    public static final String K_OVL_ALPHA = "ovl_alpha";      // прозрачность виджета, 30..100 %
+    public static final String K_OVL_COORD = "ovl_coord";      // показывать координаты в виджете
+    public static final String K_OVL_SATS = "ovl_sats";        // показывать спутники в виджете
+    public static volatile boolean DEBUG_ON = false;
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
@@ -292,7 +300,9 @@ public class BridgeService extends Service {
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = mPrefs.getBoolean(K_HOST, false);
-        SCAP_ON       = mPrefs.getBoolean(K_SCAP, false);
+        DEBUG_ON      = mPrefs.getBoolean(K_DEBUG, false);
+        Dbg.enabled   = DEBUG_ON;
+        SCAP_ON       = DEBUG_ON && mPrefs.getBoolean(K_SCAP, false);
         SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
         SPEED_SOURCE  = mPrefs.getString(K_SPEED_SOURCE, "GPS");
         RUNNING = true;
@@ -1106,7 +1116,7 @@ public class BridgeService extends Service {
                 }
             }
         } catch (Exception ignore) {}
-        if (++mDiagTickN % 10 == 0) sendDiag();       // каждые ~2с шлём свой журнал второму устройству (тик теперь 200мс)
+        if (++mDiagTickN % 10 == 0 && DEBUG_ON) sendDiag();       // каждые ~2с шлём свой журнал второму устройству (тик теперь 200мс)
         if (mNavTickOn) mH.postDelayed(this, NAV_TICK_MS);
     }};
 

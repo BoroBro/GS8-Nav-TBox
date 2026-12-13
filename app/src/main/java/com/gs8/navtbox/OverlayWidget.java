@@ -38,7 +38,9 @@ public class OverlayWidget {
     private WindowManager mWm;
     private WindowManager.LayoutParams mLp;
     private LinearLayout mRoot;
-    private TextView mMode, mCoord, mAcc, mSats;
+    private TextView mMode, mCoord, mAcc, mSats, mSpd;
+    private GradientDrawable mBg;
+    private String mSig = "";
     private boolean mShown = false;
 
     public OverlayWidget(Context ctx) {
@@ -110,19 +112,42 @@ public class OverlayWidget {
     private void build() {
         mRoot = new LinearLayout(mCtx);
         mRoot.setOrientation(LinearLayout.VERTICAL);
-        mRoot.setPadding(dp(10), dp(6), dp(10), dp(6));
+        mRoot.setPadding(dp(14), dp(8), dp(14), dp(8));
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(205, 0, 0, 0));
-        bg.setCornerRadius(dp(10));
-        bg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
-        mRoot.setBackground(bg);
+        mBg = new GradientDrawable();
+        mBg.setCornerRadius(dp(16));
+        mBg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
+        mRoot.setBackground(mBg);
 
-        mMode  = row(15f, boldMono());
-        mCoord = row(13f, null);
-        mAcc   = row(13f, null);
-        mSats  = row(12f, null);
-        mSats.setTextColor(Color.argb(190, 255, 255, 255));
+        mMode  = row(16f, boldMono());
+        mSpd   = row(30f, boldMono());
+        mCoord = row(12f, null);
+        mAcc   = row(12f, null);
+        mSats  = row(13f, null);
+        mSats.setTextColor(Color.argb(210, 255, 255, 255));
+        mSig = "";
+    }
+
+    /** Размер / прозрачность / состав — из настроек «Виджет». */
+    private void applyStyle() {
+        int size = mPrefs.getInt(BridgeService.K_OVL_SIZE, 1);          // 0 минимум, 1 малый, 2 средний, 3 крупный
+        int alpha = mPrefs.getInt(BridgeService.K_OVL_ALPHA, 80);       // 30..100 %
+        boolean coord = mPrefs.getBoolean(BridgeService.K_OVL_COORD, false);
+        boolean sats = mPrefs.getBoolean(BridgeService.K_OVL_SATS, true);
+        String sig = size + "/" + alpha + "/" + coord + "/" + sats;
+        if (sig.equals(mSig)) return;
+        mSig = sig;
+        float k = size == 3 ? 1.5f : size == 2 ? 1.2f : 1f;
+        mBg.setColor(Color.argb(Math.round(255 * alpha / 100f), 8, 12, 18));
+        mMode.setTextSize(16f * k);
+        mSpd.setTextSize(30f * k);
+        mCoord.setTextSize(12f * k); mAcc.setTextSize(12f * k); mSats.setTextSize(13f * k);
+        boolean min = size == 0;
+        mSpd.setVisibility(min ? View.GONE : View.VISIBLE);
+        mSats.setVisibility(min || !sats ? View.GONE : View.VISIBLE);
+        mCoord.setVisibility(min || !coord ? View.GONE : View.VISIBLE);
+        mAcc.setVisibility(min || !coord ? View.GONE : View.VISIBLE);
+        if (mWm != null && mRoot != null) { try { mWm.updateViewLayout(mRoot, mLp); } catch (Exception ignore) {} }
     }
 
     private android.graphics.Typeface boldMono() {
@@ -152,6 +177,7 @@ public class OverlayWidget {
 
     private void update() {
         if (mMode == null) return;
+        applyStyle();
 
         boolean sink = BridgeService.SINK_ON;
         boolean car  = BridgeService.MOCK_ACTIVE;
@@ -166,10 +192,10 @@ public class OverlayWidget {
             mMode.setText("ИСТОЧНИК");
             mMode.setTextColor(Color.argb(255, 120, 190, 255));
         } else if (car) {
-            mMode.setText("МАШИНА");
+            mMode.setText("● МАШИНА");
             mMode.setTextColor(Color.argb(255, 0, 230, 90));
         } else {
-            mMode.setText("БОКС");
+            mMode.setText("● БОКС");
             mMode.setTextColor(Color.argb(255, 255, 185, 0));
         }
 
@@ -193,6 +219,7 @@ public class OverlayWidget {
 
         if (lat == 0 && lon == 0) mCoord.setText("координат нет");
         else mCoord.setText(String.format(Locale.US, "%.5f, %.5f", lat, lon));
+        mSpd.setText(spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч");
         mAcc.setText(String.format(Locale.US, "%s   %s",
                 acc > 0 ? ("±" + String.format(Locale.US, "%.1f", acc) + " м") : "± —",
                 spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч"));
