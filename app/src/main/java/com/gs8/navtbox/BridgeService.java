@@ -99,6 +99,11 @@ public class BridgeService extends Service {
     // состояние для UI
     public static volatile boolean RUNNING = false;
     public static volatile boolean SRC_ON = false, SINK_ON = false;
+    public static final String ACT_HOOK_ALIVE = "com.gs8.navtbox.HOOK_ALIVE";
+    public static volatile long HOOK_SEEN_MS = 0;   // когда в последний раз хук внутри Yango подал признак жизни
+    private final BroadcastReceiver mHookRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { HOOK_SEEN_MS = System.currentTimeMillis(); }
+    };
     public static volatile boolean MOCK_ACTIVE = false, MOCK_DENIED = false;
     public static volatile String  MOCK_ERR = "", REASON = "—", PEER = "";
     public static volatile int     SRC_SENT = 0, SINK_RECV = 0;
@@ -254,6 +259,11 @@ public class BridgeService extends Service {
                 registerReceiver(mNavRx, navF);
             }
         } catch (Exception e) { Log.w(TAG, "reg nav: " + e); }
+        try {
+            IntentFilter hf = new IntentFilter(ACT_HOOK_ALIVE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(mHookRx, hf, Context.RECEIVER_EXPORTED);
+            else registerReceiver(mHookRx, hf);
+        } catch (Exception e) { Log.w(TAG, "reg hook: " + e); }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -1412,6 +1422,7 @@ public class BridgeService extends Service {
     @Override public void onDestroy() {
         INSTANCE = null;
         try { unregisterReceiver(mNavRx); } catch (Exception ignore) {}
+        try { unregisterReceiver(mHookRx); } catch (Exception ignore) {}
         mWatchOn = false;
         if (mOverlay != null) mOverlay.hide();
         stopAll();
