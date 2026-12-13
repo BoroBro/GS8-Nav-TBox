@@ -461,16 +461,6 @@ public class MainActivity extends Activity {
                 }}));
             ui.row(g, "Манёвры по скриншоту (CV)", "Читает стрелки и цифры Yango с экрана", needRoot(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_SCREEN, false), new Ui.BoolCb() { public boolean on(boolean v) { return setCv(v); }}));
-            ui.row(g, "Yango как приложение для авто", "Экспериментально, в работе не подтверждено: Yango должен отдавать маршрут напрямую. Основные способы: уведомления и чтение экрана",
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_HOST, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_HOST, v).apply();
-                    BridgeService.HOST_ON = v; apply(); return true;
-                }}));
-            ui.row(g, "Показать карту Yango", "Карта Yango на весь экран (сначала включите «Yango как приложение для авто»)",
-                ui.button("Открыть", false, new Runnable() { public void run() {
-                    if (!BridgeService.HOST_ON) { toast("Сначала включите «Yango как приложение для авто»"); return; }
-                    startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
-                }}));
             mHookTag = ui.tag("", Ui.OFF);
             ui.row(g, "Статус хука скрытия подмены в Yango", "Только индикатор. Хук включается и выключается в приложении Vector (модуль «GS8 Nav TBox», область: только Yango)",
                 new View[]{ ui.need("Нужен root", true), ui.need("Magisk + Vector/LSPosed", false) }, mHookTag);
