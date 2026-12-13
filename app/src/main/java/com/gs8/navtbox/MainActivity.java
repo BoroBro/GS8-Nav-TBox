@@ -465,7 +465,7 @@ public class MainActivity extends Activity {
             ui.row(g, "Статус хука скрытия подмены в Yango", "Только индикатор. Хук включается и выключается в приложении Vector (модуль «GS8 Nav TBox», область: только Yango)",
                 new View[]{ ui.need("Нужен root", true), ui.need("Magisk + Vector/LSPosed", false) }, mHookTag);
             mHookTag.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHookHelp(); }});
-            ui.row(g, "Скорость в «Стрелке»", "Как включить «Внешний GPS»", new View[]{ ui.need("Если галочки нет — нужен root", true) },
+            ui.row(g, "Скорость в «Стрелке»", "Если скорость в Стрелке уже идёт, ничего делать не нужно. Иначе включите «Внешний GPS» в Стрелке (Другие устройства)", new View[]{ ui.need("Root нужен один раз: добавить скрытый ключ", true) },
                 ui.button("Инструкция", false, new Runnable() { public void run() { showStrelkaHelp(); }}));
             left.addView(g); gap(left);
         } else {
@@ -747,7 +747,7 @@ public class MainActivity extends Activity {
             .setTitle("Стрелка и скорость от машины")
             .setMessage("Стрелка игнорирует локации от mock-провайдера (так подаётся GPS машины), поэтому скорость в ней не показывается — видны прочерки.\n\n"
                 + "Решение: в Стрелке откройте «Другие устройства» и включите «Внешний GPS», затем перезапустите службу Стрелки.\n\n"
-                + "Если такой галочки в списке нет, она скрыта: её нужно один раз включить через настройки Стрелки (ключ settings_Mock=1, нужен root).")
+                + "Галочка «Внешний GPS» скрыта, пока в настройках Стрелки нет ключа settings_Mock=1. Его добавляют один раз правкой под root. После этого скорость в Стрелке работает, и видеть галочку в её меню не обязательно. Если скорость в Стрелке уже идёт, ничего делать не нужно.")
             .setPositiveButton("Открыть Стрелку", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
                 Intent li = getPackageManager().getLaunchIntentForPackage("com.ivolk.StrelkaGPS");
                 if (li != null) startActivity(li); else toast("Стрелка не установлена");
