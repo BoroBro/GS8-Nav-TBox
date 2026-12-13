@@ -228,6 +228,19 @@ public class NavVision {
             boolean[][] gm=norms.get(g.label);
             double b1=0,b2=0; String n1="?",n2="?";
             for(Tmpl t:arrows){ double v=matchBest(gm,t.m); if(v>b1){b2=b1;n2=n1;b1=v;n1=t.name;} else if(v>b2){b2=v;n2=t.name;} }
+            // значок из нескольких частей (флаг финиша: древко + клетки) распадается на компоненты, и «крупнейшая» — не весь значок.
+            // Пробуем и объединение всех компонентов слева от цифр; берём лучшее совпадение.
+            if(glyphs.size()>=2){
+                int dx0=Integer.MAX_VALUE; for(Comp c:digs) dx0=Math.min(dx0,c.x);
+                List<Comp> left=new ArrayList<>(); for(Comp c:glyphs) if(c.x+c.w<=dx0+2) left.add(c);
+                if(left.size()>=2){
+                    boolean[][] um=unionNorm(wlab,pw,ph,left);
+                    double u1=0,u2=0; String m1="?",m2="?";
+                    for(Tmpl t:arrows){ double v=matchBest(um,t.m); if(v>u1){u2=u1;m2=m1;u1=v;m1=t.name;} else if(v>u2){u2=v;m2=t.name;} }
+                    // флаг финиша — единственный значок из нескольких разрозненных частей: если по объединению он лучший, берём его
+                    if(u1>b1+0.02 || ("finish".equals(m1) && left.size()>=3)){ b1=u1;n1=m1;b2=u2;n2=m2; }
+                }
+            }
             res.maneuver=n1; res.tbt=NAV.getOrDefault(n1,0); res.conf=String.format(Locale.US,"%.2f/%s %.2f",b1,n2,b2);
         } else res.type="unknown";
 
