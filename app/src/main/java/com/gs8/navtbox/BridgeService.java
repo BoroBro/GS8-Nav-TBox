@@ -117,7 +117,7 @@ public class BridgeService extends Service {
     public static volatile int     GNSS_KICKS = 0;     // сколько раз watchdog перезапускал GNSS
     public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
     public static volatile String  ARB_MODE = "HU";    // режим арбитра
-    public static volatile boolean MOCK_STICKY = true; // раз включив mock, держим его (Yango теряет скорость при откате на сотовую сеть)
+    public static volatile boolean MOCK_STICKY = false; // по умолчанию mock снимается при потере фида ГУ -> откат на GPS бокса (Google fused теперь тоже получает mock, прежняя причина «держать» не актуальна)
     public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
     public static volatile boolean TTS_ON = false;     // озвучивать манёвры (сторона ГУ)
     public static volatile int     FINISH_HOLD_S = 7;  // держать «финиш» на HUD столько секунд
@@ -269,7 +269,7 @@ public class BridgeService extends Service {
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
-        MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, true);
+        MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = mPrefs.getBoolean(K_HOST, false);
@@ -783,8 +783,10 @@ public class BridgeService extends Service {
             }
             mProviderAdded = !mAddedProv.isEmpty();
             MOCK_ACTIVE = mAddedProv.contains(LocationManager.GPS_PROVIDER);
+            gmsMockMode(MOCK_ACTIVE);
             if (MOCK_ACTIVE && mCarLoc != null) injectAll(mCarLoc);
         } else {
+            gmsMockMode(false);
             MOCK_ACTIVE = false;
             for (String prov : mAddedProv) {
                 try { mLm.setTestProviderEnabled(prov, false); } catch (Exception ignore) {}
@@ -795,8 +797,28 @@ public class BridgeService extends Service {
         }
     }
 
+    // --- Google Play Services fused: GMS не отдаёт приложениям (Yango) mock платформенных провайдеров,
+    // поэтому Yango видел настоящий fused по Wi-Fi/вышкам (acc ~60 м, скорость ~0). Подаём фикс и в GMS.
+    private com.google.android.gms.location.FusedLocationProviderClient mGms;
+    private boolean mGmsMock = false;
+
+    private void gmsMockMode(boolean on) {
+        try {
+            if (mGms == null) mGms = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this);
+            mGms.setMockMode(on);
+            mGmsMock = on;
+        } catch (Throwable t) { mGmsMock = false; }
+    }
+
+    private void gmsInject(Location base) {
+        if (!mGmsMock || mGms == null) return;
+        try { mGms.setMockLocation(cloneFor(LocationManager.GPS_PROVIDER, base)); }
+        catch (Throwable ignore) {}
+    }
+
     /** Отдаёт фикс во все подменённые провайдеры (у каждого — своё имя провайдера). */
     private void injectAll(Location base) {
+        gmsInject(base);
         for (String prov : mAddedProv) {
             try { mLm.setTestProviderLocation(prov, cloneFor(prov, base)); }
             catch (Exception e) { /* отдельный провайдер мог отвалиться — не критично */ }
