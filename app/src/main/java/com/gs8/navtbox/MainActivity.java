@@ -397,7 +397,7 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ панель «ГУ» на боксе (удалённые настройки)
 
-    private View buildRemotePanel() {
+    private ScrollView buildRemotePanel() {
         LinearLayout col = ui.vbox();
         col.setPadding(0, ui.d(8), 0, ui.d(8));
         LinearLayout hdr = ui.group("Связь с ГУ");
