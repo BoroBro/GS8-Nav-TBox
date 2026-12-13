@@ -96,6 +96,20 @@ public class Ui {
 
     /** Строка: слева название и подпись, справа элемент управления. */
     public LinearLayout row(LinearLayout parent, String title, String sub, View control) {
+        return row(parent, title, sub, null, control);
+    }
+
+    /** Маленькая пометка-условие: «Нужен root» (янтарная) или другое условие (синяя). */
+    public TextView need(String s, boolean root) {
+        int c = root ? warn : acc;
+        TextView t = text(s, 15, c, true);
+        t.setPadding(d(10), d(3), d(10), d(3));
+        t.setBackground(shape(mix(c, card, 0.14f), 10, 0));
+        return t;
+    }
+
+    /** Строка с пометкой условий (root, Vector, прошивка) под подписью; need — по одной на условие, null — без пометок. */
+    public LinearLayout row(LinearLayout parent, String title, String sub, View[] needs, View control) {
         LinearLayout r = hbox();
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(d(76));
@@ -107,6 +121,16 @@ public class Ui {
             TextView s = text(sub, 16, mut, false);
             s.setPadding(0, d(3), 0, 0);
             left.addView(s);
+        }
+        if (needs != null && needs.length > 0) {
+            LinearLayout nb = hbox();
+            nb.setPadding(0, d(6), 0, 0);
+            for (View n : needs) {
+                LinearLayout.LayoutParams np = lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
+                np.rightMargin = d(8);
+                nb.addView(n, np);
+            }
+            left.addView(nb);
         }
         r.addView(left, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (control != null) {
