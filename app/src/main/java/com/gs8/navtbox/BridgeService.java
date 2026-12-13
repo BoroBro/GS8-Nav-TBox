@@ -276,6 +276,14 @@ public class BridgeService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         try { startForeground(NOTIF_ID, buildNotif()); } catch (Exception e) { Log.w(TAG, "fg: " + e); }
+        loadPrefs();
+        RUNNING = true;
+        apply();
+        return START_STICKY;
+    }
+
+    /** Прочитать настройки из prefs в статические поля (при старте и при удалённой правке с бокса). */
+    private void loadPrefs() {
         SRC_ON      = mPrefs.getBoolean(K_SRC, false);
         SINK_ON     = mPrefs.getBoolean(K_SINK, false);
         // Защита по роли железа: источник GPS — только на ГУ, приёмник/арбитр — только на боксе.
@@ -307,13 +315,17 @@ public class BridgeService extends Service {
         SCAP_ON       = DEBUG_ON && mPrefs.getBoolean(K_SCAP, false);
         SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
         SPEED_SOURCE  = mPrefs.getString(K_SPEED_SOURCE, "GPS");
-        RUNNING = true;
-        apply();
-        return START_STICKY;
+    }
+
+    /** Применить настройки, изменённые каналом CFG1, без перезапуска сервиса. */
+    void reloadFromRemote() {
+        mH.post(new Runnable() { public void run() { loadPrefs(); apply(); } });
     }
 
     private void apply() {
-        if (!SRC_ON && !SINK_ON && !OVERLAY_ON && !SCREEN_ON) { stopAll(); stopSelf(); RUNNING = false; return; }
+        final boolean gu = HudOut.hasMeter(this);
+        RemoteCfg.start(this, mPrefs, gu, new Runnable() { public void run() { reloadFromRemote(); } });
+        if (!SRC_ON && !SINK_ON && !OVERLAY_ON && !SCREEN_ON && !RemoteCfg.wantRun(mPrefs, gu)) { stopAll(); stopSelf(); RUNNING = false; return; }
         acquireLocks();
         startGnss();                         // нужен и источнику (отдаём), и приёмнику (запасной GPS «тёплый»)
         if (SINK_ON) startSink(); else stopSink();
@@ -1432,6 +1444,7 @@ public class BridgeService extends Service {
     }
 
     private void stopAll() {
+        RemoteCfg.stop();
         stopSink(); stopHelloRx(); stopGnss(); releaseLocks();
         mNavTickOn = false; stopNavRx();
         mDiagOn = false; if (mDiagRxSock != null) { try { mDiagRxSock.close(); } catch (Exception ignore) {} }

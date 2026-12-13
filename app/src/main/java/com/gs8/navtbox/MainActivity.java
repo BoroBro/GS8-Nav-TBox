@@ -41,6 +41,15 @@ public class MainActivity extends Activity {
     private boolean mGu;
     private int mPage = PAGE_STATUS;
     private final Handler mUi = new Handler(Looper.getMainLooper());
+    private final java.util.ArrayList<View> mGuLock = new java.util.ArrayList<View>();   // группы ГУ, блокируемые режимом «Управление с бокса»
+    private TextView mTitle, mCfgState;
+    private long mSeenCmd = 0;
+    // панель «ГУ» на боксе
+    private ScrollView mRemote;
+    private TextView mRmLink, mRmNote;
+    private final java.util.HashMap<String, View> mRmCtl = new java.util.HashMap<String, View>();
+    private final java.util.HashMap<String, TextView> mRmTag = new java.util.HashMap<String, TextView>();
+    private final java.util.HashMap<String, TextView> mRmVal = new java.util.HashMap<String, TextView>();
 
     private FrameLayout mContent;
     private View[] mPages = new View[3];
@@ -92,7 +101,7 @@ public class MainActivity extends Activity {
         // шапка
         LinearLayout top = ui.hbox();
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = ui.text("GS8 Nav TBox · v" + appVersion() + " · " + (mGu ? "это ГУ" : "это бокс"), 20, ui.mut, false);
+        TextView title = mTitle = ui.text("GS8 Nav TBox · v" + appVersion() + " · " + (mGu ? "это ГУ" : "это бокс"), 20, ui.mut, false);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         // переключатель «ГУ | Бокс» по центру шапки: смотреть состояние и настройки своего или другого аппарата
         View who = ui.segment(new String[]{"ГУ", "Бокс"}, mViewGu ? 0 : 1, new Ui.IntCb() { public void on(int v) {
@@ -115,6 +124,8 @@ public class MainActivity extends Activity {
         mPages[PAGE_SETTINGS] = buildSettingsPage();
         mPages[PAGE_DEBUG] = buildDebugPage();
         mLater = buildLaterPage();
+        mRemote = buildRemotePanel();
+        mContent.addView(mRemote, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mContent.addView(mLater, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         for (View v : mPages) mContent.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -179,7 +190,10 @@ public class MainActivity extends Activity {
         }
         mPage = p;
         boolean other = (mViewGu != mGu) && p != PAGE_DEBUG;   // чужой аппарат: удалённого доступа пока нет
-        mLater.setVisibility(other ? View.VISIBLE : View.GONE);
+        boolean remote = other && !mGu;   // бокс смотрит на ГУ: показываем удалённые настройки
+        mLater.setVisibility(other && !remote ? View.VISIBLE : View.GONE);
+        mRemote.setVisibility(remote ? View.VISIBLE : View.GONE);
+        if (remote && !mPrefs.getBoolean(RemoteCfg.K_BOX_USE, false)) { mPrefs.edit().putBoolean(RemoteCfg.K_BOX_USE, true).apply(); apply(); }
         for (int i = 0; i < 3; i++) {
             mPages[i].setVisibility(i == p && !other ? View.VISIBLE : View.GONE);
             boolean on = i == p;
@@ -200,8 +214,7 @@ public class MainActivity extends Activity {
         card.setBackground(ui.shape(ui.card, 24, ui.line));
         card.setPadding(ui.d(48), ui.d(36), ui.d(48), ui.d(36));
         card.addView(ui.text("Будет доступно позже", 34, ui.tx, true));
-        TextView t = ui.text("Состояние и настройки второго устройства (ГУ с бокса или бокса с ГУ) станут видны здесь, когда появится удалённое управление. "
-            + "Пока настройки этого устройства меняются на нём самом: переключите на вкладку своего устройства.", 22, ui.mut, false);
+        TextView t = ui.text("Настройки бокса с ГУ посмотреть нельзя: управление идёт только в сторону ГУ. Переключите на вкладку своего устройства.", 22, ui.mut, false);
         t.setPadding(0, ui.d(14), 0, 0);
         card.addView(t);
         box.addView(card, new LinearLayout.LayoutParams(ui.d(900), ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -317,12 +330,18 @@ public class MainActivity extends Activity {
         if (on) needPerms();
         apply(); return true;
     }
+    private boolean cfgLocked() {
+        if (mGu && RemoteCfg.locked(mPrefs)) { toast("Управляется с Бокса. Отключите режим в Настройках"); return true; }
+        return false;
+    }
     private boolean setHud(boolean on) {
+        if (cfgLocked()) return false;
         if (on && !HudOut.hasMeter(this)) { toast("Это не ГУ: MeterController не найден — HUD тут недоступен"); return false; }
         mPrefs.edit().putBoolean(BridgeService.K_HUD, on).apply();
         apply(); return true;
     }
     private boolean setTts(boolean on) {
+        if (cfgLocked()) return false;
         mPrefs.edit().putBoolean(BridgeService.K_TTS, on).apply();
         BridgeService.TTS_ON = on;
         apply(); return true;
@@ -350,6 +369,130 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ экран «Настройки»
 
+    private void lockViews(View v, boolean lock) {
+        v.setEnabled(!lock);
+        v.setAlpha(lock ? 0.5f : 1f);
+        if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) lockSub(g.getChildAt(i), lock); }
+    }
+    private void lockSub(View v, boolean lock) {
+        v.setEnabled(!lock);
+        if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) lockSub(g.getChildAt(i), lock); }
+    }
+    private void applyGuLock() {
+        if (!mGu) return;
+        boolean lk = RemoteCfg.locked(mPrefs);
+        for (View v : mGuLock) lockViews(v, lk);
+    }
+    private void renderCfgState() {
+        if (mCfgState == null) return;
+        boolean on = RemoteCfg.locked(mPrefs);
+        String t = !on ? "Режим выключен: настройки меняются здесь"
+            : (RemoteCfg.guLinked() ? "Управляется с Бокса · связь есть" : "Управляется с Бокса · бокс пока не отвечает");
+        if (on && RemoteCfg.GU_LAST_CMD_MS > 0)
+            t += "\nПоследнее изменение с бокса: " + new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date(RemoteCfg.GU_LAST_CMD_MS)) + " (" + RemoteCfg.GU_LAST_KEYS + ")";
+        mCfgState.setText(t);
+        mCfgState.setTextColor(on ? ui.warn : ui.mut);
+        mCfgState.setPadding(0, ui.d(6), 0, ui.d(10));
+    }
+
+    // ------------------------------------------------------------------ панель «ГУ» на боксе (удалённые настройки)
+
+    private View buildRemotePanel() {
+        LinearLayout col = ui.vbox();
+        col.setPadding(0, ui.d(8), 0, ui.d(8));
+        LinearLayout hdr = ui.group("Связь с ГУ");
+        mRmLink = ui.text("", 22, ui.tx, true);
+        mRmNote = ui.text("", 17, ui.mut, false);
+        mRmNote.setPadding(0, ui.d(4), 0, ui.d(8));
+        hdr.addView(mRmLink); hdr.addView(mRmNote);
+        col.addView(hdr); gap(col);
+        String grp = null; LinearLayout g = null;
+        for (final CfgSchema.Def d : CfgSchema.ALL) {
+            if (!d.group.equals(grp)) { if (g != null) { col.addView(g); gap(col); } g = ui.group(d.group); grp = d.group; }
+            final TextView tag = ui.tag("—", Ui.WARN);
+            mRmTag.put(d.key, tag);
+            LinearLayout ctl = ui.hbox(); ctl.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.rightMargin = ui.d(14);
+            ctl.addView(tag, tp);
+            View c;
+            if (d.type == CfgSchema.B) {
+                c = ui.toggle(false, new Ui.BoolCb() { public boolean on(final boolean v) {
+                    if (d.confirm && v) {
+                        new android.app.AlertDialog.Builder(MainActivity.this).setTitle(d.label)
+                            .setMessage("Включить на ГУ? Данные пойдут на приборную панель машины.")
+                            .setPositiveButton("Включить", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface x, int w) {
+                                RemoteCfg.boxSet(d.key, "1"); renderRemote(); }})
+                            .setNegativeButton("Отмена", null).show();
+                        return false;
+                    }
+                    RemoteCfg.boxSet(d.key, v ? "1" : "0"); return true;
+                }});
+            } else if (d.type == CfgSchema.E || d.allowed != null) {
+                final int n = d.type == CfgSchema.E ? d.enums.length : d.allowed.length;
+                c = ui.segment(d.enumLabels, 0, new Ui.IntCb() { public void on(int v) {
+                    RemoteCfg.boxSet(d.key, d.type == CfgSchema.E ? d.enums[v] : String.valueOf(d.allowed[v])); }});
+            } else {
+                final Ui.Stepper st = ui.stepper("—", null, null);
+                mRmVal.put(d.key, st.value);
+                c = stepperView(st.view, new Runnable() { public void run() { remoteStep(d, -1); }}, new Runnable() { public void run() { remoteStep(d, 1); }});
+            }
+            mRmCtl.put(d.key, c);
+            ctl.addView(c);
+            ui.row(g, d.label, d.sub, ctl);
+        }
+        if (g != null) { col.addView(g); gap(col); }
+        return scroll(col);
+    }
+
+    private void remoteStep(CfgSchema.Def d, int dir) {
+        String cur = RemoteCfg.boxValue(d.key);
+        if (cur == null) { toast("Нет данных от ГУ"); return; }
+        int v = parseIntOr(cur, d.min) + dir * d.step;
+        v = Math.max(d.min, Math.min(d.max, v));
+        RemoteCfg.boxSet(d.key, String.valueOf(v));
+        renderRemote();
+    }
+
+    private void renderRemote() {
+        if (mRmLink == null || mRemote.getVisibility() != View.VISIBLE) return;
+        boolean linked = RemoteCfg.boxLinked(), has = RemoteCfg.boxHasData();
+        mRmLink.setText(linked ? "● ГУ на связи" : (has ? "○ ГУ не отвечает: показаны данные из кэша" : "○ Нет данных от ГУ"));
+        mRmLink.setTextColor(linked ? ui.ok : ui.warn);
+        StringBuilder note = new StringBuilder();
+        if (linked && !RemoteCfg.boxGuVersion().isEmpty()) note.append("Версия на ГУ: ").append(RemoteCfg.boxGuVersion()).append('\n');
+        if (!linked && RemoteCfg.boxCacheAgeMs() >= 0) note.append("Данные от ").append(new java.text.SimpleDateFormat("HH:mm", Locale.US).format(new java.util.Date(System.currentTimeMillis() - RemoteCfg.boxCacheAgeMs()))).append('\n');
+        if (!linked) note.append("Правки не теряются: уйдут на ГУ, когда связь вернётся.\n");
+        note.append("На ГУ должен быть включён режим «Управление с бокса» (Настройки → Управление с бокса).");
+        if (RemoteCfg.boxSchemaMismatch()) note.append("\nВерсии приложений на ГУ и боксе различаются: обновите ГУ.");
+        if (!RemoteCfg.BOX_NOTICE.isEmpty()) note.append('\n').append(RemoteCfg.BOX_NOTICE);
+        mRmNote.setText(note.toString());
+        for (CfgSchema.Def d : CfgSchema.ALL) {
+            String val = RemoteCfg.boxValue(d.key);
+            TextView tag = mRmTag.get(d.key); View c = mRmCtl.get(d.key);
+            String rej = RemoteCfg.boxRejected(d.key);
+            int lvl; String txt;
+            if (val == null) { txt = "нет данных"; lvl = Ui.WARN; }
+            else if (rej != null) { txt = "отклонено"; lvl = Ui.ERR; }
+            else if (RemoteCfg.boxPending(d.key)) { txt = linked ? "отправляется" : "ожидает связи"; lvl = Ui.WARN; }
+            else { txt = linked ? "применено" : "из кэша"; lvl = linked ? Ui.OK : Ui.WARN; }
+            tag.setText(txt); tag.setTextColor(ui.levelColor(lvl));
+            tag.setBackground(ui.shape(ui.mix(ui.levelColor(lvl), ui.card, 0.16f), 14, 0));
+            c.setAlpha(val == null ? 0.4f : (linked ? 1f : 0.7f));
+            if (val == null) continue;
+            if (c instanceof Ui.Toggle) ((Ui.Toggle) c).set("1".equals(val));
+            else if (c instanceof Ui.Segment) {
+                int idx = 0;
+                if (d.type == CfgSchema.E) { for (int i = 0; i < d.enums.length; i++) if (d.enums[i].equals(val)) idx = i; }
+                else { for (int i = 0; i < d.allowed.length; i++) if (String.valueOf(d.allowed[i]).equals(val)) idx = i; }
+                ((Ui.Segment) c).set(idx);
+            } else if (mRmVal.get(d.key) != null) {
+                int n = parseIntOr(val, 0);
+                mRmVal.get(d.key).setText(signed(n) + (d.key.equals(BridgeService.K_NEAR_COEF) ? " %" : " м"));
+            }
+        }
+    }
+
     private ScrollView scroll(View inner) {
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
@@ -367,6 +510,7 @@ public class MainActivity extends Activity {
     private View[] needFw() { return new View[]{ ui.need("Зависит от прошивки ГУ", false) }; }
 
     private View buildSettingsPage() {
+        mGuLock.clear();
         LinearLayout cols = ui.hbox();
         cols.setPadding(0, ui.d(8), 0, ui.d(8));
         LinearLayout left = ui.vbox(), right = ui.vbox();
@@ -469,6 +613,17 @@ public class MainActivity extends Activity {
                 ui.button("Инструкция", false, new Runnable() { public void run() { showStrelkaHelp(); }}));
             left.addView(g); gap(left);
         } else {
+            // ---------- Управление с бокса (ГУ)
+            g = ui.group("Управление с бокса");
+            mCfgState = ui.text("", 16, ui.mut, false);
+            ui.row(g, "Управлять этим ГУ с бокса", "Настройки ГУ меняются в приложении на боксе, здесь они блокируются, чтобы не расходились", new View[]{ ui.need("Нужна связь с боксом", false) },
+                ui.toggle(mPrefs.getBoolean(RemoteCfg.K_REMOTE_ON, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(RemoteCfg.K_REMOTE_ON, v).apply();
+                    apply(); applyGuLock(); renderCfgState(); return true;
+                }}));
+            g.addView(mCfgState);
+            left.addView(g); gap(left);
+
             // ---------- Манёвры на HUD (ГУ)
             g = ui.group("Манёвры на HUD");
             ui.row(g, "Показывать манёвры на HUD", "Вывод на приборную панель", needFw(),
@@ -498,6 +653,7 @@ public class MainActivity extends Activity {
                 mPrefs.edit().putInt(BridgeService.K_DIST_OFS, c).apply(); BridgeService.HUD_DIST_OFS = c;
                 ds.value.setText(signed(c) + " м");
             }}));
+            mGuLock.add(g);
             left.addView(g); gap(left);
 
             // ---------- Ближний режим манёвров
@@ -526,6 +682,7 @@ public class MainActivity extends Activity {
                 mPrefs.edit().putInt(BridgeService.K_NEAR_COEF, c).apply(); BridgeService.NEAR_COEF_PCT = c;
                 cs.value.setText(signed(c) + " %");
             }}));
+            mGuLock.add(g);
             left.addView(g); gap(left);
         }
 
@@ -578,6 +735,7 @@ public class MainActivity extends Activity {
         ui.row(g, "Режим отладки", "Логи и кадры экрана. Нагружают процессор и забивают диск; на ходу недоступен", mDebugToggle);
         right.addView(g); gap(right);
 
+        applyGuLock(); renderCfgState();
         return scroll(cols);
     }
 
@@ -810,6 +968,20 @@ public class MainActivity extends Activity {
             mHookTag.setTextColor(ui.levelColor(a ? Ui.OK : Ui.WARN));
             mHookTag.setBackground(ui.shape(ui.mix(ui.levelColor(a ? Ui.OK : Ui.WARN), ui.card, 0.16f), 14, 0));
         }
+        if (mGu) {
+            boolean lk = RemoteCfg.locked(mPrefs);
+            mTitle.setText("GS8 Nav TBox · v" + appVersion() + " · это ГУ" + (lk ? " · Управляется с Бокса" : ""));
+            if (RemoteCfg.GU_LAST_CMD_MS != mSeenCmd) {   // бокс поменял настройки: перерисовать экран с новыми значениями
+                mSeenCmd = RemoteCfg.GU_LAST_CMD_MS;
+                int vis = mPages[PAGE_SETTINGS].getVisibility();
+                mContent.removeView(mPages[PAGE_SETTINGS]);
+                mPages[PAGE_SETTINGS] = buildSettingsPage();
+                mPages[PAGE_SETTINGS].setVisibility(vis);
+                mContent.addView(mPages[PAGE_SETTINGS], new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                if (mPills[1] != null) { mPills[1].set(pillState(1)); mPills[2].set(pillState(2)); }
+            }
+            renderCfgState();
+        } else renderRemote();
         if (mPage == PAGE_STATUS) renderStatus();
         if (mPage == PAGE_SETTINGS) renderChecklist();
         if (mPage == PAGE_DEBUG) {

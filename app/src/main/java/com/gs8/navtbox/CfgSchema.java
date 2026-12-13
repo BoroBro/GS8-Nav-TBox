@@ -1,0 +1,90 @@
+package com.gs8.navtbox;
+
+import android.content.SharedPreferences;
+
+/**
+ * Единая схема настроек ГУ, которыми можно управлять с бокса (канал CFG1).
+ * Белый список, типы и диапазоны живут здесь и проверяются на ГУ; бокс использует ту же схему только для рисования экрана.
+ * Критичное (источник GPS на ГУ, IP, CAN-тесты, отладка) сюда не входит и удалённо не меняется.
+ */
+public final class CfgSchema {
+    private CfgSchema() {}
+
+    public static final int B = 0, I = 1, E = 2;   // bool, int, enum
+
+    public static final class Def {
+        public final String key, group, label, sub;
+        public final int type;
+        public final int min, max, step;      // для I без allowed
+        public final int[] allowed;           // для I: допустимые значения (если задан, min/max/step не используются)
+        public final String[] enums;          // для E: допустимые значения
+        public final String[] enumLabels;     // для E и I с allowed: подписи на экране бокса
+        public final String dflt;
+        public final boolean confirm;         // включение требует подтверждения на боксе
+        Def(String key, String group, String label, String sub, int type, int min, int max, int step,
+            int[] allowed, String[] enums, String[] enumLabels, String dflt, boolean confirm) {
+            this.key = key; this.group = group; this.label = label; this.sub = sub; this.type = type;
+            this.min = min; this.max = max; this.step = step; this.allowed = allowed;
+            this.enums = enums; this.enumLabels = enumLabels; this.dflt = dflt; this.confirm = confirm;
+        }
+    }
+
+    private static final String G_HUD = "Манёвры на HUD", G_NEAR = "Ближний режим манёвров";
+
+    public static final Def[] ALL = new Def[]{
+        new Def(BridgeService.K_HUD, G_HUD, "Показывать манёвры на HUD", "Вывод на приборную панель", B, 0, 0, 0, null, null, null, "0", true),
+        new Def(BridgeService.K_TTS, G_HUD, "Голосовые подсказки поворотов", null, B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_FINISH_HOLD_S, G_HUD, "Сколько держать «Вы прибыли»", null, I, 0, 0, 0,
+            new int[]{0, 3, 5, 7, 10, 15}, null, new String[]{"Нет", "3 с", "5 с", "7 с", "10 с", "15 с"}, "7", false),
+        new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
+            new String[]{"GPS", "AUTO_CAN"}, new String[]{"GPS", "С машины (CAN)"}, "GPS", false),
+        new Def(BridgeService.K_DIST_OFS, G_HUD, "Поправка дистанции", "м; к дистанции при входе в ближний режим", I, -150, 100, 10, null, null, null, "0", false),
+        new Def(BridgeService.K_NEAR_ON, G_NEAR, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango", B, 0, 0, 0, null, null, null, "1", false),
+        new Def(BridgeService.K_NEAR_THR, G_NEAR, "Включать, когда до манёвра меньше", "м, 50–350 с шагом 50", I, 50, 350, 50, null, null, null, "200", false),
+        new Def(BridgeService.K_NEAR_COEF, G_NEAR, "Коэффициент пути", "%, −6: считать на 6 % меньше пройденного", I, -30, 30, 1, null, null, null, "0", false),
+    };
+
+    public static Def find(String key) {
+        for (Def d : ALL) if (d.key.equals(key)) return d;
+        return null;
+    }
+
+    /** null — значение допустимо, иначе причина отказа. */
+    public static String validate(Def d, String v) {
+        if (v == null) return "range";
+        try {
+            switch (d.type) {
+                case B: return ("0".equals(v) || "1".equals(v)) ? null : "range";
+                case E: for (String e : d.enums) if (e.equals(v)) return null; return "range";
+                default:
+                    int n = Integer.parseInt(v);
+                    if (d.allowed != null) { for (int a : d.allowed) if (a == n) return null; return "range"; }
+                    if (n < d.min || n > d.max || (n - d.min) % d.step != 0) return "range";
+                    return null;
+            }
+        } catch (NumberFormatException e) { return "range"; }
+    }
+
+    public static String read(SharedPreferences p, Def d) {
+        switch (d.type) {
+            case B: return p.getBoolean(d.key, "1".equals(d.dflt)) ? "1" : "0";
+            case E: return p.getString(d.key, d.dflt);
+            default: return String.valueOf(p.getInt(d.key, Integer.parseInt(d.dflt)));
+        }
+    }
+
+    public static void write(SharedPreferences.Editor e, Def d, String v) {
+        switch (d.type) {
+            case B: e.putBoolean(d.key, "1".equals(v)); break;
+            case E: e.putString(d.key, v); break;
+            default: e.putInt(d.key, Integer.parseInt(v));
+        }
+    }
+
+    /** Снимок k=v;k=v по всем ключам схемы. */
+    public static String snapshot(SharedPreferences p) {
+        StringBuilder sb = new StringBuilder();
+        for (Def d : ALL) { if (sb.length() > 0) sb.append(';'); sb.append(d.key).append('=').append(read(p, d)); }
+        return sb.toString();
+    }
+}
