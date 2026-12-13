@@ -975,8 +975,7 @@ public class BridgeService extends Service {
                 + " v=" + String.format(Locale.US, "%.1f", Math.max(0f, nearSpeedMs()) * 3.6f) + " км/ч поправка=" + HUD_DIST_OFS;
         if (mNear && mNearTbt == 0 && tbt > 0) mNearTbt = tbt;
         mNearPrevSrc = srcD;
-        // не показываем 0, пока Yango ещё не сменил манёвр (оценка скорости может чуть опережать)
-        return mNear ? Math.max(10, Math.round(mNearEst)) : srcD;
+        return mNear ? Math.round(mNearEst) : srcD;
     }
 
     private final Runnable mNavTick = new Runnable() { public void run() {
