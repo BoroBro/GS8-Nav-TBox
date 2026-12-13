@@ -285,7 +285,10 @@ public class BridgeService extends Service {
         if (isGu  && SINK_ON) { SINK_ON = false; mPrefs.edit().putBoolean(K_SINK, false).apply(); Log.w(TAG, "SINK_ON forced off: this is GU, not BOX"); }
         PEER        = mPrefs.getString(K_PEER, "");
         autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
-        TEST_OFFSET = mPrefs.getBoolean(K_OFFSET, false);
+        DEBUG_ON      = mPrefs.getBoolean(K_DEBUG, false);
+        // все эмуляции и экспериментальное работают только при включённой отладке; иначе принудительно выключены
+        if (!DEBUG_ON) mPrefs.edit().putBoolean(K_OFFSET, false).putBoolean(K_HOST, false).putBoolean(K_SCAP, false).apply();
+        TEST_OFFSET = DEBUG_ON && mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
         NEAR_COEF_PCT = mPrefs.getInt(K_NEAR_COEF, 0);
@@ -299,8 +302,7 @@ public class BridgeService extends Service {
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
-        HOST_ON       = mPrefs.getBoolean(K_HOST, false);
-        DEBUG_ON      = mPrefs.getBoolean(K_DEBUG, false);
+        HOST_ON       = DEBUG_ON && mPrefs.getBoolean(K_HOST, false);
         Dbg.enabled   = DEBUG_ON;
         SCAP_ON       = DEBUG_ON && mPrefs.getBoolean(K_SCAP, false);
         SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
@@ -1117,6 +1119,10 @@ public class BridgeService extends Service {
                 }
             }
         } catch (Exception ignore) {}
+        if (mDiagTickN % 25 == 0 && DEBUG_ON) {   // автоотключение отладки по таймеру работает и при закрытом окне
+            long until = mPrefs.getLong(K_DEBUG_UNTIL, 0);
+            if (until > 0 && System.currentTimeMillis() > until) disableDebugAll();
+        }
         if (++mDiagTickN % 10 == 0 && DEBUG_ON) sendDiag();       // каждые ~2с шлём свой журнал второму устройству (тик теперь 200мс)
         if (mNavTickOn) mH.postDelayed(this, NAV_TICK_MS);
     }};
@@ -1170,6 +1176,14 @@ public class BridgeService extends Service {
     }
 
     /** Свежайший манёвр из двух источников на боксе: уведомление (фон) + экран (перед. план). */
+    /** Выключить отладку и все эмуляции/эксперименты (тест сдвига, хост Yango, сбор кадров). */
+    public void disableDebugAll() {
+        mPrefs.edit().putBoolean(K_DEBUG, false).putBoolean(K_OFFSET, false).putBoolean(K_HOST, false)
+             .putBoolean(K_SCAP, false).putLong(K_DEBUG_UNTIL, 0).apply();
+        DEBUG_ON = false; Dbg.enabled = false; TEST_OFFSET = false; HOST_ON = false; SCAP_ON = false;
+        apply();
+    }
+
     private NavParsers.NavManeuver freshestManeuver() {
         long now = System.currentTimeMillis();
         // CV по скриншоту — основной источник, когда панель Yango видна на экране.
