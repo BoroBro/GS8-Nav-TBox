@@ -207,7 +207,18 @@ public class MainActivity extends Activity {
             toast(on ? "Mock держим всегда: при сбое фида ГУ не откатываемся на сотовые вышки"
                      : "Mock снимается при потере или плохом фиде ГУ (как раньше)");
         }});
-        addBtn(boxBox, "Арбитр: ГУ (как было) / BEST (больше спутников)", new View.OnClickListener() { public void onClick(View v) {
+        addBtn(boxBox, "Источник координат и скорости: Авто / Только ГУ / Только бокс", new View.OnClickListener() { public void onClick(View v) {
+            String cur = mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO");
+            String nxt = cur.equals("AUTO") ? "CAR" : cur.equals("CAR") ? "BOX" : "AUTO";
+            mPrefs.edit().putString(BridgeService.K_SRC_MODE, nxt).apply();
+            BridgeService.SRC_MODE = nxt;
+            apply();
+            toast(nxt.equals("AUTO") ? "Авто: сам выбирает ГУ или бокс (см. «Арбитр»)"
+                : nxt.equals("CAR") ? "Только ГУ (машина): без возврата на GPS бокса"
+                : "Только бокс: свой GPS бокса, данные ГУ не подставляются");
+            render();
+        }});
+        addBtn(boxBox, "Арбитр для режима Авто: ГУ-приоритет / BEST (больше спутников)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_ARB_MODE, "HU");
             String nxt = cur.equals("HU") ? "BEST" : "HU";
             mPrefs.edit().putString(BridgeService.K_ARB_MODE, nxt).apply();
@@ -481,7 +492,8 @@ public class MainActivity extends Activity {
         sb.append("свои спутники: видно ").append(BridgeService.OWN_VIEW)
           .append(", в фиксе ").append(BridgeService.OWN_USED)
           .append(", C/N0 ").append(String.format(Locale.US, "%.0f", BridgeService.OWN_CN0)).append('\n');
-        sb.append("арбитр: ").append(mPrefs.getString(BridgeService.K_ARB_MODE, "HU"))
+        sb.append("источник: ").append(mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO")).append("   ");
+        sb.append("арбитр (в Авто): ").append(mPrefs.getString(BridgeService.K_ARB_MODE, "HU"))
           .append("   GNSS-перезапусков: ").append(BridgeService.GNSS_KICKS)
           .append("   потерь пакетов: ").append(BridgeService.PKT_LOSS)
           .append("   пересоздан приём: ").append(BridgeService.SINK_REBINDS).append('\n');

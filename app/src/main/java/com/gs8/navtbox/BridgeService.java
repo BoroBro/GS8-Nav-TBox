@@ -63,6 +63,7 @@ public class BridgeService extends Service {
     public static final String K_OVL_Y   = "overlay_y";
     public static final String K_NAV_PROFILE = "nav_profile";  // AUTO/YANDEX/GENERIC
     public static final String K_ARB_MODE = "arb_mode";        // HU/BEST
+    public static final String K_SRC_MODE = "src_mode";        // AUTO / CAR (только ГУ) / BOX (только бокс)
     public static final String K_MOCK_STICKY = "mock_sticky";  // не снимать mock при потере/ухудшении фида ГУ
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
@@ -116,6 +117,7 @@ public class BridgeService extends Service {
     public static volatile String  LAST_FIX = "";
     public static volatile int     GNSS_KICKS = 0;     // сколько раз watchdog перезапускал GNSS
     public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
+    public static volatile String  SRC_MODE = "AUTO";  // источник координат и скорости на боксе: AUTO / CAR / BOX
     public static volatile String  ARB_MODE = "HU";    // режим арбитра
     public static volatile boolean MOCK_STICKY = false; // по умолчанию mock снимается при потере фида ГУ -> откат на GPS бокса (Google fused теперь тоже получает mock, прежняя причина «держать» не актуальна)
     public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
@@ -269,6 +271,7 @@ public class BridgeService extends Service {
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
+        SRC_MODE    = mPrefs.getString(K_SRC_MODE, "AUTO");
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
@@ -647,6 +650,23 @@ public class BridgeService extends Service {
     private void evaluate() {
         long now = SystemClock.elapsedRealtime();
         long age = (LAST_PKT_MS == 0) ? Long.MAX_VALUE : (now - LAST_PKT_MS);
+        // Жёсткие режимы выбора источника (AUTO ниже — прежняя логика арбитра)
+        if ("BOX".equals(SRC_MODE)) {            // только бокс: mock не нужен, всегда свой GPS
+            mUpCnt = 0; mDownCnt = 0;
+            if (MOCK_ACTIVE) { setMock(false); REASON = "режим «Только бокс» -> PASS (свой GPS)"; notifyUpdate(); }
+            return;
+        }
+        if ("CAR".equals(SRC_MODE)) {            // только ГУ: mock всегда, без отката на свой GPS
+            mUpCnt = 0; mDownCnt = 0;
+            if (!MOCK_ACTIVE) {
+                setMock(true);
+                REASON = MOCK_ACTIVE ? "режим «Только ГУ» -> MOCK"
+                        : (MOCK_DENIED ? "MOCK ЗАПРЕЩЁН: назначьте приложение mock-провайдером"
+                                       : "MOCK не включился: " + MOCK_ERR);
+                notifyUpdate();
+            }
+            return;
+        }
         boolean fresh  = age < STALE_MS;
         boolean accOk  = CAR_ACC > 0 && CAR_ACC <= ACC_MAX;
         boolean satsOk = (CAR_SATS < 0) || (CAR_SATS >= MIN_SATS);
