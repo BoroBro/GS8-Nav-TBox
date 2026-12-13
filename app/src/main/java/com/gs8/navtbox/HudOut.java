@@ -65,44 +65,100 @@ public class HudOut {
         }
     }
 
-    /** Нарисовать манёвр. distMeters<0 — только статус/иконка. destMeters<0 — не трогаем. */
+    // --- отправка только при изменении (приборка сама ведёт отсчёт между кадрами) ---
+    private static final long KEEPALIVE_MS = 1000;   // раз в 1 с повторяем всё (раньше слали каждые 200 мс), на случай потери кадра MCU
+    private int mLastTbtSent = -1, mLastDistSent = -1, mLastDestSent = -1;
+    private int mLastUnitSent = -1, mLastDestUnitSent = -1;
+    private long mLastFullMs = 0;
+
+    /** Шаг квантования значения: чем ближе манёвр, тем точнее; вдали — реже. */
+    private static int quant(int v) {
+        if (v <= 1000) return Math.round(v / 10f) * 10;
+        return v;   // >1 км уже округлено до 10 м в scaledDist
+    }
+
+    private long mZeroSinceMs = 0;
+    private int mIconShown = 0;   // последняя реально отправленная иконка (не сбрасывается keep-alive)
+
+    /** Нарисовать манёвр. distMeters<0 — только статус/иконка. destMeters<0 — не трогаем.
+     *  Вызывается часто, но в CAN уходит только изменившееся (см. mLast*Sent). Единицы всегда уходят
+     *  вместе со значением дистанции: приборка/HUD, судя по замерам, трактуют значение по последним единицам. */
     public synchronized void showManeuver(int tbt, int distMeters, int destMeters) {
         if (mBus == null) return;
         try {
-            mSt.invoke(mBus, 3);                 // навигация идёт
-            mRoad.invoke(mBus, 0);
-            if (distMeters >= 0) {
-                mUnit.invoke(mBus, distMeters <= 1000 ? 1 : 2);
-                mDist.invoke(mBus, scaledDist(distMeters));
+            long now = android.os.SystemClock.elapsedRealtime();
+            boolean full = !mNavOn || (now - mLastFullMs) >= KEEPALIVE_MS;
+            if (full) {
+                mSt.invoke(mBus, 3);             // навигация идёт
+                mRoad.invoke(mBus, 0);
+                mLastFullMs = now;
+                mLastTbtSent = -1; mLastDistSent = -1; mLastDestSent = -1;
+                mLastUnitSent = -1; mLastDestUnitSent = -1;
             }
-            if (tbt > 0) mIcon.invoke(mBus, tbt);
+            int writes = 0;
+            if (distMeters >= 0) {
+                int unit = distMeters <= 1000 ? 1 : 2;
+                int val = quant(scaledDist(distMeters));
+                if (unit != mLastUnitSent || val != mLastDistSent) {
+                    mUnit.invoke(mBus, unit); mDist.invoke(mBus, val);   // всегда парой
+                    mLastUnitSent = unit; mLastDistSent = val; writes++;
+                }
+            }
+            // иконка: как у штатной «Карты», неизвестный манёвр (tbt=0) тоже отправляем — иначе остаётся
+            // иконка прошлого манёвра (глюк: после разворота висел разворот). Ноль от CV может мигать,
+            // поэтому гасим иконку только если ноль держится больше 1,5 с.
+            if (tbt > 0) mZeroSinceMs = 0;
+            else if (mZeroSinceMs == 0) mZeroSinceMs = now;
+            boolean sendIcon = tbt > 0 ? tbt != mLastTbtSent
+                    : (mIconShown > 0 && now - mZeroSinceMs >= 1500);
+            if (sendIcon) { mIcon.invoke(mBus, tbt); mLastTbtSent = tbt; mIconShown = tbt; writes++; }
             if (destMeters >= 0 && mDestDist != null) {
-                if (mDestUnit != null) mDestUnit.invoke(mBus, destMeters <= 1000 ? 1 : 2);
-                mDestDist.invoke(mBus, scaledDist(destMeters));
+                int unit = destMeters <= 1000 ? 1 : 2;
+                int val = quant(scaledDist(destMeters));
+                if (unit != mLastDestUnitSent || val != mLastDestSent) {
+                    if (mDestUnit != null) mDestUnit.invoke(mBus, unit);
+                    mDestDist.invoke(mBus, val);
+                    mLastDestUnitSent = unit; mLastDestSent = val; writes++;
+                }
             }
             mNavOn = true;
-            sent++;
-            status = "манёвр: tbt=" + tbt + " " + distMeters + "м (всего " + sent + ")";
+            if (writes > 0 || full) {
+                sent++;
+                status = "манёвр: tbt=" + tbt + " " + distMeters + "м -> unit="
+                        + (distMeters <= 1000 ? 1 : 2) + " val=" + scaledDist(distMeters)
+                        + " (отправок " + sent + ")";
+            }
         } catch (Throwable t) {
             Log.w(TAG, "show", t);
             status = "ошибка show: " + t;
         }
     }
 
+    /** ТЕСТ шкалы: отправить конкретную пару (единицы, значение) в поле дистанции манёвра. */
+    public synchronized String testDist(int unit, int val) {
+        if (mBus == null) return "MapBus не готов";
+        try {
+            mSt.invoke(mBus, 3); mRoad.invoke(mBus, 0);
+            mUnit.invoke(mBus, unit); mDist.invoke(mBus, val);
+            mNavOn = true; mLastUnitSent = -1; mLastDistSent = -1; mLastFullMs = 0;
+            return "тест: unit=" + unit + " val=" + val;
+        } catch (Throwable t) { return "ошибка теста: " + t; }
+    }
+
     /**
-     * Приборка показывает километры с 2 знаками после запятой (напр. "1,29 км"), но ожидает
-     * значение в сотых долях км (т.е. 1.29 км нужно передать как 129, а не как 1290 м).
-     * Баг был: слали сырые метры даже в режиме км -> на экране "12,9 км" вместо "1,29 км" (x10).
-     * В режиме "метры" (<=1000) MeterController ожидает именно метры — не трогаем.
+     * Значение поля дистанции для sendNaviDist / sendNaviDestDistInfo.
+     * Как у штатной «Карты» (MapProcessor, декомпиляция MeterController): ВСЕГДА сырые метры,
+     * единицы 1 (метры) при <=1000 м и 2 (км) выше. Деление на 10 для км давало «27» вместо «2,8».
+     * Значение сглаживаем только на дальних дистанциях (>1 км) до 10 м, чтобы не мигало на шуме.
      */
     private static int scaledDist(int meters) {
-        return meters <= 1000 ? meters : Math.round(meters / 10f);
+        return meters <= 1000 ? meters : Math.round(meters / 10f) * 10;
     }
 
     /** Погасить вывод (ведение завершено). */
     public synchronized void clear() {
         if (mBus == null || !mNavOn) return;
-        try { mSt.invoke(mBus, 4); mNavOn = false; status = "погашено"; }
+        try { mSt.invoke(mBus, 4); mNavOn = false; mLastFullMs = 0; mIconShown = 0; status = "погашено"; }
         catch (Throwable t) { Log.w(TAG, "clear", t); }
     }
 }

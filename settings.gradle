@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "GS8NavTBox"
-include ':app'
+include ':app', ':xposed-stub'

@@ -15,9 +15,13 @@ public final class Dbg {
     private static final ArrayDeque<String> BUF = new ArrayDeque<>();
     private static final SimpleDateFormat TS = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
 
+    /** Журнал событий пишется только в режиме отладки (иначе тратит ЦПУ). */
+    public static volatile boolean enabled = false;
+
     private Dbg() {}
 
     public static synchronized void log(String tag, String msg) {
+        if (!enabled) { android.util.Log.i(tag, msg); return; }
         String line = TS.format(new Date()) + " " + tag + ": " + msg;
         android.util.Log.i(tag, msg);
         BUF.addLast(line);

@@ -22,6 +22,10 @@ public class NavVision {
         NAV.put("merge",5); NAV.put("fork_left",6); NAV.put("fork_right",4);
         NAV.put("exit_left",7); NAV.put("exit_right",3);
         NAV.put("board_ferry",0); NAV.put("leave_ferry",0); NAV.put("icon_panorama",0);
+        // иконки полос (шаблоны lane__lane_*): раньше этих имён тут не было -> tbt=0 -> на HUD расстояние без значка
+        NAV.put("lane_straight",5);
+        NAV.put("lane_left45",6);  NAV.put("lane_left90",7);  NAV.put("lane_left135",8);  NAV.put("lane_left180",9);
+        NAV.put("lane_right45",4); NAV.put("lane_right90",3); NAV.put("lane_right135",2); NAV.put("lane_right180",1);
     }
 
     public static final class Tmpl { public String name; public boolean[][] m; public Tmpl(String n,boolean[][] mm){name=n;m=mm;} }
@@ -36,7 +40,7 @@ public class NavVision {
         /** дистанция в метрах (-1 если не прочитана). */
         public int distMeters(){
             if(distNum.isEmpty()) return -1;
-            try{ int v=Integer.parseInt(distNum); return "km".equals(distUnit)? v*1000 : v; }
+            try{ double v=Double.parseDouble(distNum); return (int)Math.round("km".equals(distUnit)? v*1000.0 : v); }
             catch(Exception e){ return -1; }
         }
         public int limitKmh(){ try{ return Integer.parseInt(limit); }catch(Exception e){ return -1; } }
@@ -180,7 +184,18 @@ public class NavVision {
             final int fb=base;
             for(Comp c:tall) if(Math.abs(c.base()-fb)<0.3*fdh) digs.add(c);
             digs.sort(Comparator.comparingInt(a->a.x));
-            for(Comp c:digs) num.append(c.dig);
+            // десятичный разделитель: мелкий значок между цифрами у базовой линии (раньше терялся: «2,3 км» читалось как 23 км)
+            for(int i=0;i<digs.size();i++){
+                Comp c=digs.get(i); num.append(c.dig);
+                if(i+1<digs.size()){
+                    int gx0=c.x+c.w, gx1=digs.get(i+1).x;
+                    if(gx1-gx0>=2){
+                        int y0=Math.max(0,(int)(fb-0.3*fdh)), y1=Math.min(ph-1,(int)(fb+0.12*fdh)), cnt=0;
+                        for(int yy=y0;yy<=y1;yy++) for(int xx=Math.max(0,gx0);xx<Math.min(pw,gx1);xx++) if(wmask[yy*pw+xx]==1) cnt++;
+                        if(cnt>=3) num.append('.');
+                    }
+                }
+            }
             if(!digs.isEmpty()){
                 Comp last=digs.get(digs.size()-1); int dright=last.x+last.w;
                 for(Comp c:comps){ if(digs.contains(c))continue; if(c.x>dright-8 && c.h<0.72*dh && Math.abs(c.base()-base)<0.55*dh) unitComps.add(c); }
@@ -213,6 +228,19 @@ public class NavVision {
             boolean[][] gm=norms.get(g.label);
             double b1=0,b2=0; String n1="?",n2="?";
             for(Tmpl t:arrows){ double v=matchBest(gm,t.m); if(v>b1){b2=b1;n2=n1;b1=v;n1=t.name;} else if(v>b2){b2=v;n2=t.name;} }
+            // значок из нескольких частей (флаг финиша: древко + клетки) распадается на компоненты, и «крупнейшая» — не весь значок.
+            // Пробуем и объединение всех компонентов слева от цифр; берём лучшее совпадение.
+            if(glyphs.size()>=2){
+                int dx0=Integer.MAX_VALUE; for(Comp c:digs) dx0=Math.min(dx0,c.x);
+                List<Comp> left=new ArrayList<>(); for(Comp c:glyphs) if(c.x+c.w<=dx0+2) left.add(c);
+                if(left.size()>=2){
+                    boolean[][] um=unionNorm(wlab,pw,ph,left);
+                    double u1=0,u2=0; String m1="?",m2="?";
+                    for(Tmpl t:arrows){ double v=matchBest(um,t.m); if(v>u1){u2=u1;m2=m1;u1=v;m1=t.name;} else if(v>u2){u2=v;m2=t.name;} }
+                    // флаг финиша — единственный значок из нескольких разрозненных частей: если по объединению он лучший, берём его
+                    if(u1>b1+0.02 || ("finish".equals(m1) && left.size()>=3)){ b1=u1;n1=m1;b2=u2;n2=m2; }
+                }
+            }
             res.maneuver=n1; res.tbt=NAV.getOrDefault(n1,0); res.conf=String.format(Locale.US,"%.2f/%s %.2f",b1,n2,b2);
         } else res.type="unknown";
 

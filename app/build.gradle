@@ -8,8 +8,8 @@ android {
         applicationId "com.gs8.navtbox"
         minSdk 28
         targetSdk 34
-        versionCode 36
-        versionName "2.16"
+        versionCode 50
+        versionName "3.0"
     }
 
     signingConfigs {
@@ -40,4 +40,6 @@ android {
 
 dependencies {
     implementation 'androidx.car.app:app:1.4.0'
+    compileOnly project(':xposed-stub')
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
 }
