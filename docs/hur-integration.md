@@ -1,5 +1,12 @@
 # Интеграция с Headunit Revived (HUR) — broadcast API
 
+> **Статус в GS8-Nav-TBox (2026-12):** приёмник `NAVIGATION_UPDATE` (раздел 3) в коде есть
+> (`BridgeService.mNavRx`), но используется только для диагностики — его поля выводятся на
+> экран и никуда больше не идут. Манёвры Yango на HUD идут не через HUR/Android Auto, а через
+> CV-чтение экрана, уведомление, accessibility и хост `androidx.car.app` — см.
+> `docs/hud-maneuvers.md`. Этот документ (медиа-клавиши, `ACTION_QUERY_STATE`,
+> `SESSION_STATE`, проброс локации в AA) актуален для соседнего проекта **GS8 Wheel Keys**.
+
 Данные получены реверс-инжинирингом установленного APK **HUR 4.0.0**
 (`versionCode=123`, `commit=5511654d0d01`, `flavor=github`).
 Пакет: `com.andrerinas.headunitrevived` (внутренние классы — `com.andrerinas.openheadunit`).
