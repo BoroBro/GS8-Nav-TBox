@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
             showPage(mPage);
         }});
         top.addView(who, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView back = ui.button("←  Свернуть", false, new Runnable() { public void run() { moveTaskToBack(true); }});
+        TextView back = ui.button("Закрыть окно", false, new Runnable() { public void run() { moveTaskToBack(true); }});
         back.setBackground(ui.shape(ui.card, 28, ui.line));
         LinearLayout backBox = ui.hbox();
         backBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -856,13 +856,14 @@ public class MainActivity extends Activity {
                 "пакетов от ГУ: " + BridgeService.SINK_RECV);
         }
         // 1 координаты
-        String carSats = BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS);
+        String carSats = BridgeService.CAR_SATS < 0 ? "?"
+                : BridgeService.CAR_SATS + "/" + (BridgeService.CAR_VIEW < 0 ? "?" : String.valueOf(BridgeService.CAR_VIEW));
         if (mGu) {
             ui.setStat(mCards[1], BridgeService.OWN_USED >= 4 ? Ui.OK : Ui.WARN, "Со спутников ГУ", null,
-                "в фиксе " + BridgeService.OWN_USED + " из " + BridgeService.OWN_VIEW + " видимых");
+                "спутников в фиксе/видно: " + BridgeService.OWN_USED + "/" + BridgeService.OWN_VIEW);
         } else {
             ui.setStat(mCards[1], !sink ? Ui.OFF : car ? Ui.OK : Ui.WARN, !sink ? "—" : car ? "С машины" : "Свои, бокса", null,
-                "спутников: машина " + carSats + " · бокс " + BridgeService.OWN_USED
+                "спутников (фикс/видно): машина " + carSats + " · бокс " + BridgeService.OWN_USED + "/" + BridgeService.OWN_VIEW
                 + (BridgeService.CAR_ACC >= 0 ? String.format(Locale.US, " · ±%.0f м", BridgeService.CAR_ACC) : ""));
         }
         // 2 скорость
