@@ -71,6 +71,12 @@ public class MainActivity extends Activity {
         mPrefs = getSharedPreferences(BridgeService.PREFS, MODE_PRIVATE);
         mGu = HudOut.hasMeter(this);
         mViewGu = mGu;
+        int restorePage = PAGE_STATUS, restoreY = 0;
+        if (b != null) {   // пересоздание (смена темы, поворот, размера): остаёмся на том же разделе
+            restorePage = b.getInt("page", PAGE_STATUS);
+            mViewGu = b.getBoolean("viewGu", mGu);
+            restoreY = b.getInt("scrollY", 0);
+        }
         ui = new Ui(this, isDark());
 
         LinearLayout outer = new LinearLayout(this);
@@ -113,9 +119,20 @@ public class MainActivity extends Activity {
         for (View v : mPages) mContent.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(outer);
-        showPage(PAGE_STATUS);
+        showPage(restorePage);
+        if (restoreY > 0 && mPages[PAGE_SETTINGS] instanceof ScrollView) {
+            final ScrollView sv = (ScrollView) mPages[PAGE_SETTINGS]; final int y = restoreY;
+            sv.post(new Runnable() { public void run() { sv.scrollTo(0, y); }});
+        }
         needPerms();
         apply();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle o) {
+        super.onSaveInstanceState(o);
+        o.putInt("page", mPage);
+        o.putBoolean("viewGu", mViewGu);
+        if (mPages[PAGE_SETTINGS] instanceof ScrollView) o.putInt("scrollY", mPages[PAGE_SETTINGS].getScrollY());
     }
 
     // ------------------------------------------------------------------ тема

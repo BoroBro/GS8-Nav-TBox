@@ -139,9 +139,9 @@ public class OverlayWidget {
         mSig = sig;
         float k = size == 3 ? 1.5f : size == 2 ? 1.2f : 1f;
         mBg.setColor(Color.argb(Math.round(255 * alpha / 100f), 8, 12, 18));
-        mMode.setTextSize(16f * k);
-        mSpd.setTextSize(30f * k);
-        mCoord.setTextSize(12f * k); mAcc.setTextSize(12f * k); mSats.setTextSize(13f * k);
+        mMode.setTextSize(14f * k);
+        mSpd.setTextSize(14f * k);
+        mCoord.setTextSize(14f * k); mAcc.setTextSize(14f * k); mSats.setTextSize(14f * k);
         boolean min = size == 0;
         mSpd.setVisibility(min ? View.GONE : View.VISIBLE);
         mSats.setVisibility(min || !sats ? View.GONE : View.VISIBLE);
