@@ -260,6 +260,35 @@ public class MainActivity extends Activity {
         Button ofsPlus = new Button(this); ofsPlus.setText("+10"); ofsPlus.setTag("plus"); ofsPlus.setOnClickListener(ofsStep);
         ofsRow.addView(ofsMinus); ofsRow.addView(ofsVal); ofsRow.addView(ofsPlus);
         guBox.addView(ofsRow);
+        addBtn(guBox, "Ближний режим: считать дистанцию до манёвра самим — вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_NEAR_ON, true);
+            mPrefs.edit().putBoolean(BridgeService.K_NEAR_ON, on).apply();
+            BridgeService.NEAR_ON = on;
+            toast(on ? "Ближний режим включён" : "Ближний режим выключен: на HUD дистанция Yango как есть");
+            render();
+        }});
+        TextView thrTitle = new TextView(this);
+        thrTitle.setText("Включать ближний режим, когда до манёвра меньше, м (100–300):");
+        guBox.addView(thrTitle);
+        LinearLayout thrRow = new LinearLayout(this);
+        thrRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView thrVal = new TextView(this);
+        thrVal.setTextSize(20); thrVal.setGravity(android.view.Gravity.CENTER);
+        thrVal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final int[] thr = { Math.max(100, Math.min(300, mPrefs.getInt(BridgeService.K_NEAR_THR, 200))) };
+        thrVal.setText(thr[0] + " м");
+        View.OnClickListener thrStep = new View.OnClickListener() { public void onClick(View v) {
+            int d = "minus".equals(v.getTag()) ? -10 : 10;
+            thr[0] = Math.max(100, Math.min(300, thr[0] + d));
+            mPrefs.edit().putInt(BridgeService.K_NEAR_THR, thr[0]).apply();
+            BridgeService.NEAR_THR_M = thr[0];
+            thrVal.setText(thr[0] + " м");
+            render();
+        }};
+        Button thrMinus = new Button(this); thrMinus.setText("−10"); thrMinus.setTag("minus"); thrMinus.setOnClickListener(thrStep);
+        Button thrPlus = new Button(this); thrPlus.setText("+10"); thrPlus.setTag("plus"); thrPlus.setOnClickListener(thrStep);
+        thrRow.addView(thrMinus); thrRow.addView(thrVal); thrRow.addView(thrPlus);
+        guBox.addView(thrRow);
         // Коэффициент расчёта в ближнем режиме: приборка завышает скорость, поэтому дистанция «кончается» раньше
         TextView coefTitle = new TextView(this);
         coefTitle.setText("Коэффициент пути ближнего режима, % (−6: считать на 6% меньше пройденного):");
@@ -523,7 +552,7 @@ public class MainActivity extends Activity {
             sb.append("поправка скорости: ").append(BridgeService.SPD_CORR_KMH).append(" км/ч\n");
             sb.append("коэффициент пути ближнего режима: ").append(BridgeService.NEAR_COEF_PCT).append(" %\n");
             sb.append("поправка дистанции HUD: ").append(BridgeService.HUD_DIST_OFS).append(" м\n");
-            sb.append("ближний режим: ").append(BridgeService.NEAR_DBG).append('\n');
+            sb.append("ближний режим: ").append(BridgeService.NEAR_ON ? "вкл" : "выкл").append(", порог ").append(BridgeService.NEAR_THR_M).append(" м; ").append(BridgeService.NEAR_DBG).append('\n');
             sb.append("сглаживание: ").append(BridgeService.smoothName(BridgeService.SMOOTH_LVL))
               .append(", подстановок ").append(BridgeService.INJECTED).append('\n');
             sb.append("машина: ").append(String.format(Locale.US, "%.5f, %.5f", BridgeService.CAR_LAT, BridgeService.CAR_LON)).append('\n');

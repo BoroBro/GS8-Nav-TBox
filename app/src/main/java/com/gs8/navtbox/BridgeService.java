@@ -64,6 +64,8 @@ public class BridgeService extends Service {
     public static final String K_NAV_PROFILE = "nav_profile";  // AUTO/YANDEX/GENERIC
     public static final String K_ARB_MODE = "arb_mode";        // HU/BEST
     public static final String K_SRC_MODE = "src_mode";        // AUTO / CAR (только ГУ) / BOX (только бокс)
+    public static final String K_NEAR_ON  = "near_on";         // ближний режим: считать дистанцию до манёвра самим
+    public static final String K_NEAR_THR = "near_thr_m";      // порог входа в ближний режим, м
     public static final String K_MOCK_STICKY = "mock_sticky";  // не снимать mock при потере/ухудшении фида ГУ
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
@@ -110,6 +112,8 @@ public class BridgeService extends Service {
     public static volatile boolean TEST_OFFSET = false;
     public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
     public static volatile int     NEAR_COEF_PCT = 0;  // % к пройденному пути ближнего режима (напр. -6: приборка завышает скорость)
+    public static volatile boolean NEAR_ON = true;     // false: HUD показывает дистанцию Yango как есть
+    public static volatile int     NEAR_THR_M = 200;   // порог входа в ближний режим, м (100–300, шаг 10)
     public static volatile int     HUD_DIST_OFS = 0;   // м; прибавляется к дистанции при входе в ближний режим (<=200 м до манёвра)
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
@@ -267,6 +271,8 @@ public class BridgeService extends Service {
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
         NEAR_COEF_PCT = mPrefs.getInt(K_NEAR_COEF, 0);
+        NEAR_ON = mPrefs.getBoolean(K_NEAR_ON, true);
+        NEAR_THR_M = Math.max(100, Math.min(300, mPrefs.getInt(K_NEAR_THR, 200)));
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
@@ -981,8 +987,7 @@ public class BridgeService extends Service {
     }
 
     // ---- ближний режим (<=200 м до манёвра): дистанцию на HUD считаем сами по скорости машины ----
-    private static final int NEAR_ENTER_M = 200;     // вход: Yango показал <=200 м
-    private static final int NEAR_EXIT_M  = 260;     // выход: Yango снова показывает >260 м (новый манёвр)
+    // вход: Yango показал <= NEAR_THR_M (по умолчанию 200 м); выход: Yango снова показывает > порог + 60 м (новый манёвр)
     private boolean mNear = false;
     private int     mNearTbt = 0;
     private float   mNearEst = 0f;                   // наша оценка дистанции до манёвра, м (с поправкой)
@@ -1006,7 +1011,13 @@ public class BridgeService extends Service {
      * (на светофоре скорость 0 — дистанция стоит), следим у Yango только за сменой манёвра (без подстраховок: считаем сами).
      */
     private int hudDistance(int srcD, int tbt, long now) {
-        if (srcD < 0) { mNear = false; mNearPrevSrc = -1; return srcD; }
+        final int NEAR_ENTER_M = NEAR_THR_M;
+        final int NEAR_EXIT_M  = NEAR_THR_M + 60;
+        if (srcD < 0 || !NEAR_ON) {   // нет дистанции или механизм выключен: отдаём как пришло из Yango
+            mNear = false; mNearPrevSrc = -1; mNearLastSrc = -1; mNearDiffSince = 0;
+            if (!NEAR_ON) NEAR_DBG = "выключен (дистанция Yango как есть)";
+            return srcD;
+        }
         if (mNear) {
             float dt = (now - mNearLastMs) / 1000f; mNearLastMs = now;
             float v = nearSpeedMs();
