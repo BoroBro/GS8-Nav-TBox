@@ -77,6 +77,7 @@ public class BridgeService extends Service {
     public static volatile boolean DEBUG_ON = false;
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
+    public static final String K_TTS_CH  = "tts_channel";      // канал озвучки: MEDIA / NAV / ACC
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
@@ -309,6 +310,7 @@ public class BridgeService extends Service {
         SRC_MODE    = mPrefs.getString(K_SRC_MODE, "AUTO");
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
+        TtsAnnouncer.channel = mPrefs.getString(K_TTS_CH, "MEDIA");
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = DEBUG_ON && mPrefs.getBoolean(K_HOST, false);
         Dbg.enabled   = DEBUG_ON;

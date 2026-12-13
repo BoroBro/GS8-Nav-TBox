@@ -1,7 +1,11 @@
 package com.gs8.navtbox;
 
 import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 
 import java.util.List;
@@ -21,6 +25,13 @@ public class TtsAnnouncer {
     public static volatile boolean ruOk = false;        // русский язык доступен
     public static volatile String  status = "не инициализирован";
 
+    /** Канал озвучки: MEDIA — как у штатной карты (USAGE_MEDIA, речь, stream 3);
+     *  NAV — USAGE_ASSISTANCE_NAVIGATION_GUIDANCE; ACC — USAGE_ASSISTANCE_ACCESSIBILITY (stream 10,
+     *  отдельный ползунок «навигация» на ГУ, если ГУ так маршрутизирует). */
+    public static volatile String channel = "MEDIA";
+
+    private AudioManager am;
+    private AudioFocusRequest focusReq;
     private TextToSpeech tts;
     private volatile boolean ready = false;
     private String lastKey = "";
@@ -28,6 +39,7 @@ public class TtsAnnouncer {
 
     public void init(final Context ctx) {
         if (tts != null) return;
+        try { am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignore) {}
         try {
             tts = new TextToSpeech(ctx.getApplicationContext(), new TextToSpeech.OnInitListener() {
                 @Override public void onInit(int st) {
@@ -45,6 +57,13 @@ public class TtsAnnouncer {
                     try { List<TextToSpeech.EngineInfo> es = tts.getEngines(); engines = es == null ? 0 : es.size(); }
                     catch (Throwable ignore) {}
                     status = "движков " + engines + ", рус голос: " + (ruOk ? "да" : "нет");
+                    try {
+                        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                            @Override public void onStart(String id) {}
+                            @Override public void onDone(String id) { abandonFocus(); }
+                            @Override public void onError(String id) { abandonFocus(); }
+                        });
+                    } catch (Throwable ignore) {}
                     ready = true;
                     Log.i(TAG, status);
                 }
@@ -74,12 +93,43 @@ public class TtsAnnouncer {
         } else {
             say = phrase;
         }
-        try { tts.speak(say, TextToSpeech.QUEUE_FLUSH, null, "nav-" + now); }
-        catch (Throwable t) { Log.w(TAG, "speak", t); }
+        try {
+            AudioAttributes aa = attrs();
+            tts.setAudioAttributes(aa);
+            requestFocus(aa);
+            if (tts.speak(say, TextToSpeech.QUEUE_FLUSH, null, "nav-" + now) != TextToSpeech.SUCCESS) abandonFocus();
+        } catch (Throwable t) { Log.w(TAG, "speak", t); abandonFocus(); }
+    }
+
+    private static AudioAttributes attrs() {
+        AudioAttributes.Builder b = new AudioAttributes.Builder();
+        if ("NAV".equals(channel)) b.setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE);
+        else if ("ACC".equals(channel)) b.setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY);
+        else b.setUsage(AudioAttributes.USAGE_MEDIA);
+        b.setContentType(AudioAttributes.CONTENT_TYPE_SPEECH);
+        return b.build();
+    }
+
+    /** Как у штатной карты: просим кратковременный фокус с приглушением остальных. */
+    private void requestFocus(AudioAttributes aa) {
+        if (am == null) return;
+        abandonFocus();
+        try {
+            focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(aa).setWillPauseWhenDucked(false).build();
+            am.requestAudioFocus(focusReq);
+        } catch (Throwable t) { Log.w(TAG, "focus", t); focusReq = null; }
+    }
+
+    private void abandonFocus() {
+        AudioFocusRequest r = focusReq; focusReq = null;
+        if (r == null || am == null) return;
+        try { am.abandonAudioFocusRequest(r); } catch (Throwable ignore) {}
     }
 
     public void shutdown() {
         ready = false;
+        abandonFocus();
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignore) {} tts = null; }
     }
 
