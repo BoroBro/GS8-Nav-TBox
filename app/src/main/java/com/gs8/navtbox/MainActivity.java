@@ -472,7 +472,7 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
                 }}));
             mHookTag = ui.tag("", Ui.OFF);
-            ui.row(g, "Скрытие подмены от Yango (хук)", "Только статус. Включается и выключается в приложении Vector (модуль «GS8 Nav TBox», область: только Yango)",
+            ui.row(g, "Статус хука скрытия подмены в Yango", "Только индикатор. Хук включается и выключается в приложении Vector (модуль «GS8 Nav TBox», область: только Yango)",
                 new View[]{ ui.need("Нужен root", true), ui.need("Magisk + Vector/LSPosed", false) }, mHookTag);
             mHookTag.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHookHelp(); }});
             ui.row(g, "Скорость в «Стрелке»", "Как включить «Внешний GPS»", new View[]{ ui.need("Если галочки нет — нужен root", true) },
