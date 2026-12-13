@@ -268,25 +268,25 @@ public class MainActivity extends Activity {
             render();
         }});
         TextView thrTitle = new TextView(this);
-        thrTitle.setText("Включать ближний режим, когда до манёвра меньше, м (100–300):");
+        thrTitle.setText("Включать ближний режим, когда до манёвра меньше, м (50–350, шаг 50):");
         guBox.addView(thrTitle);
         LinearLayout thrRow = new LinearLayout(this);
         thrRow.setOrientation(LinearLayout.HORIZONTAL);
         final TextView thrVal = new TextView(this);
         thrVal.setTextSize(20); thrVal.setGravity(android.view.Gravity.CENTER);
         thrVal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final int[] thr = { Math.max(100, Math.min(300, mPrefs.getInt(BridgeService.K_NEAR_THR, 200))) };
+        final int[] thr = { Math.max(50, Math.min(350, mPrefs.getInt(BridgeService.K_NEAR_THR, 200))) };
         thrVal.setText(thr[0] + " м");
         View.OnClickListener thrStep = new View.OnClickListener() { public void onClick(View v) {
-            int d = "minus".equals(v.getTag()) ? -10 : 10;
-            thr[0] = Math.max(100, Math.min(300, thr[0] + d));
+            int d = "minus".equals(v.getTag()) ? -50 : 50;
+            thr[0] = Math.max(50, Math.min(350, thr[0] + d));
             mPrefs.edit().putInt(BridgeService.K_NEAR_THR, thr[0]).apply();
             BridgeService.NEAR_THR_M = thr[0];
             thrVal.setText(thr[0] + " м");
             render();
         }};
-        Button thrMinus = new Button(this); thrMinus.setText("−10"); thrMinus.setTag("minus"); thrMinus.setOnClickListener(thrStep);
-        Button thrPlus = new Button(this); thrPlus.setText("+10"); thrPlus.setTag("plus"); thrPlus.setOnClickListener(thrStep);
+        Button thrMinus = new Button(this); thrMinus.setText("−50"); thrMinus.setTag("minus"); thrMinus.setOnClickListener(thrStep);
+        Button thrPlus = new Button(this); thrPlus.setText("+50"); thrPlus.setTag("plus"); thrPlus.setOnClickListener(thrStep);
         thrRow.addView(thrMinus); thrRow.addView(thrVal); thrRow.addView(thrPlus);
         guBox.addView(thrRow);
         // Коэффициент расчёта в ближнем режиме: приборка завышает скорость, поэтому дистанция «кончается» раньше

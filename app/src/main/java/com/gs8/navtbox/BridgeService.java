@@ -113,7 +113,7 @@ public class BridgeService extends Service {
     public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
     public static volatile int     NEAR_COEF_PCT = 0;  // % к пройденному пути ближнего режима (напр. -6: приборка завышает скорость)
     public static volatile boolean NEAR_ON = true;     // false: HUD показывает дистанцию Yango как есть
-    public static volatile int     NEAR_THR_M = 200;   // порог входа в ближний режим, м (100–300, шаг 10)
+    public static volatile int     NEAR_THR_M = 200;   // порог входа в ближний режим, м (50–350, шаг 50)
     public static volatile int     HUD_DIST_OFS = 0;   // м; прибавляется к дистанции при входе в ближний режим (<=200 м до манёвра)
     public static volatile boolean SMOOTH = true;      // экстраполяция между фиксами
     public static volatile int     SMOOTH_LVL = 2;     // уровень сглаживания 0..3
@@ -272,7 +272,7 @@ public class BridgeService extends Service {
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
         NEAR_COEF_PCT = mPrefs.getInt(K_NEAR_COEF, 0);
         NEAR_ON = mPrefs.getBoolean(K_NEAR_ON, true);
-        NEAR_THR_M = Math.max(100, Math.min(300, mPrefs.getInt(K_NEAR_THR, 200)));
+        NEAR_THR_M = Math.max(50, Math.min(350, mPrefs.getInt(K_NEAR_THR, 200)));
         SMOOTH_LVL  = mPrefs.getInt(K_SMOOTH_LVL, 2);
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
