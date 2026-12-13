@@ -461,7 +461,7 @@ public class MainActivity extends Activity {
                 }}));
             ui.row(g, "Манёвры по скриншоту (CV)", "Читает стрелки и цифры Yango с экрана", needRoot(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_SCREEN, false), new Ui.BoolCb() { public boolean on(boolean v) { return setCv(v); }}));
-            ui.row(g, "Yango как приложение для авто", "Ещё один источник поворотов: Yango отдаёт маршрут напрямую, без чтения экрана. Работает не на всех версиях Yango",
+            ui.row(g, "Yango как приложение для авто", "Экспериментально, в работе не подтверждено: Yango должен отдавать маршрут напрямую. Основные способы: уведомления и чтение экрана",
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_HOST, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_HOST, v).apply();
                     BridgeService.HOST_ON = v; apply(); return true;
