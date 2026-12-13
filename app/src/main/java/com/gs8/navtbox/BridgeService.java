@@ -62,6 +62,7 @@ public class BridgeService extends Service {
     public static final String K_OVL_Y   = "overlay_y";
     public static final String K_NAV_PROFILE = "nav_profile";  // AUTO/YANDEX/GENERIC
     public static final String K_ARB_MODE = "arb_mode";        // HU/BEST
+    public static final String K_MOCK_STICKY = "mock_sticky";  // не снимать mock при потере/ухудшении фида ГУ
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
@@ -114,6 +115,7 @@ public class BridgeService extends Service {
     public static volatile int     GNSS_KICKS = 0;     // сколько раз watchdog перезапускал GNSS
     public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
     public static volatile String  ARB_MODE = "HU";    // режим арбитра
+    public static volatile boolean MOCK_STICKY = true; // раз включив mock, держим его (Yango теряет скорость при откате на сотовую сеть)
     public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
     public static volatile boolean TTS_ON = false;     // озвучивать манёвры (сторона ГУ)
     public static volatile int     FINISH_HOLD_S = 7;  // держать «финиш» на HUD столько секунд
@@ -264,6 +266,7 @@ public class BridgeService extends Service {
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
+        MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = mPrefs.getBoolean(K_HOST, false);
@@ -668,7 +671,7 @@ public class BridgeService extends Service {
                     : (MOCK_DENIED ? "MOCK ЗАПРЕЩЁН: назначьте приложение mock-провайдером"
                                    : "MOCK не включился: " + MOCK_ERR);
             notifyUpdate();
-        } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= DOWN_STREAK) {
+        } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= DOWN_STREAK && !MOCK_STICKY) {
             setMock(false);
             REASON = !fresh ? "фид ГУ пропал -> PASS (свой GPS), ждём ГУ"
                     : (!accOk ? "точность ГУ плохая -> PASS"

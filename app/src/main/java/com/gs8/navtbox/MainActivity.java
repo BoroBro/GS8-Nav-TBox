@@ -200,6 +200,13 @@ public class MainActivity extends Activity {
             toast("Профиль навигатора: " + nxt);
             render();
         }});
+        addBtn(boxBox, "Держать mock всегда (Yango): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
+            boolean on = !mPrefs.getBoolean(BridgeService.K_MOCK_STICKY, true);
+            mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, on).apply();
+            BridgeService.MOCK_STICKY = on;
+            toast(on ? "Mock держим всегда: при сбое фида ГУ не откатываемся на сотовые вышки"
+                     : "Mock снимается при потере или плохом фиде ГУ (как раньше)");
+        }});
         addBtn(boxBox, "Арбитр: ГУ (как было) / BEST (больше спутников)", new View.OnClickListener() { public void onClick(View v) {
             String cur = mPrefs.getString(BridgeService.K_ARB_MODE, "HU");
             String nxt = cur.equals("HU") ? "BEST" : "HU";
