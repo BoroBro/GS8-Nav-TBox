@@ -201,7 +201,7 @@ public class MainActivity extends Activity {
             render();
         }});
         addBtn(boxBox, "Держать mock всегда (Yango): вкл/выкл", new View.OnClickListener() { public void onClick(View v) {
-            boolean on = !mPrefs.getBoolean(BridgeService.K_MOCK_STICKY, true);
+            boolean on = !mPrefs.getBoolean(BridgeService.K_MOCK_STICKY, false);
             mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, on).apply();
             BridgeService.MOCK_STICKY = on;
             toast(on ? "Mock держим всегда: при сбое фида ГУ не откатываемся на сотовые вышки"

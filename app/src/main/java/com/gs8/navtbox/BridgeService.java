@@ -115,7 +115,7 @@ public class BridgeService extends Service {
     public static volatile int     GNSS_KICKS = 0;     // сколько раз watchdog перезапускал GNSS
     public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
     public static volatile String  ARB_MODE = "HU";    // режим арбитра
-    public static volatile boolean MOCK_STICKY = true; // раз включив mock, держим его (Yango теряет скорость при откате на сотовую сеть)
+    public static volatile boolean MOCK_STICKY = false; // по умолчанию mock снимается при потере фида ГУ -> откат на GPS бокса (Google fused теперь тоже получает mock, прежняя причина «держать» не актуальна)
     public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
     public static volatile boolean TTS_ON = false;     // озвучивать манёвры (сторона ГУ)
     public static volatile int     FINISH_HOLD_S = 7;  // держать «финиш» на HUD столько секунд
@@ -266,7 +266,7 @@ public class BridgeService extends Service {
         SMOOTH      = SMOOTH_LVL > 0;
         OVERLAY_ON  = mPrefs.getBoolean(K_OVERLAY, false);
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
-        MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, true);
+        MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = mPrefs.getBoolean(K_HOST, false);
