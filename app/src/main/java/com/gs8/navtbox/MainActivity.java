@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private EditText mCanRaw;
     private LinearLayout mGuBox, mBoxBox, mCommonBox;
     private TextView mStatus;
+    private TextView mHookStatus;
     private final Handler mUi = new Handler(Looper.getMainLooper());
 
     private final Runnable mTick = new Runnable() { public void run() { render(); mUi.postDelayed(this, 1000); } };
@@ -200,15 +201,20 @@ public class MainActivity extends Activity {
             toast("Профиль навигатора: " + nxt);
             render();
         }});
-        addBtn(boxBox, "Yango: скрыть mock (хук Vector/LSPosed) — состояние и инструкция", new View.OnClickListener() { public void onClick(View v) {
-            boolean act = YangoMockHider.isActive();
+        mHookStatus = new TextView(this);
+        mHookStatus.setTextSize(16);
+        mHookStatus.setPadding(0, 8, 0, 8);
+        boxBox.addView(mHookStatus);
+        updateHookStatus();
+        addBtn(boxBox, "Yango: скрыть mock (хук Vector/LSPosed) — инструкция", new View.OnClickListener() { public void onClick(View v) {
+            boolean act = hookAlive();
             new android.app.AlertDialog.Builder(MainActivity.this)
                 .setTitle("Скрытие mock от Yango")
                 .setMessage("Состояние: " + (act ? "хук АКТИВЕН" : "хук НЕ активен")
                     + "\n\nБез него Yango через несколько секунд отбрасывает mock-локации и показывает 0 или скорость от вышки."
                     + "\n\nКак включить (бокс с root, Vector/LSPosed):\n1) Откройте Vector → Модули → «GS8 Nav TBox» → включить."
-                    + "\n2) В области действия отметьте Yango (com.yango.maps.android) и GS8 Nav TBox."
-                    + "\n3) Закройте Yango (остановить) и откройте снова; для индикатора перезапустите и NavTBox."
+                    + "\n2) В области действия отметьте только Yango (com.yango.maps.android)."
+                    + "\n3) Закройте Yango (остановить) и откройте снова: через несколько секунд статус станет «АКТИВЕН»."
                     + "\n\nВыключается там же. Значения координат и скорости хук не меняет, только флаг mock внутри Yango.")
                 .setPositiveButton("OK", null).show();
         }});
@@ -443,7 +449,24 @@ public class MainActivity extends Activity {
     @Override protected void onResume() { super.onResume(); mUi.post(mTick); }
     @Override protected void onPause()  { super.onPause();  mUi.removeCallbacks(mTick); }
 
+    private boolean hookAlive() {
+        long t = BridgeService.HOOK_SEEN_MS;
+        return t > 0 && System.currentTimeMillis() - t < 20000;
+    }
+
+    private void updateHookStatus() {
+        if (mHookStatus == null) return;
+        if (hookAlive()) {
+            mHookStatus.setText("Хук скрытия mock в Yango: АКТИВЕН ✓");
+            mHookStatus.setTextColor(0xFF2E7D32);
+        } else {
+            mHookStatus.setText("Хук скрытия mock в Yango: НЕ подтверждён (включите модуль в Vector и откройте Yango)");
+            mHookStatus.setTextColor(0xFFC62828);
+        }
+    }
+
     private void render() {
+        updateHookStatus();
         StringBuilder sb = new StringBuilder();
         boolean src  = mPrefs.getBoolean(BridgeService.K_SRC, false);
         boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
