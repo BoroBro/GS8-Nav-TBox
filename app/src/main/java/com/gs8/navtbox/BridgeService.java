@@ -116,7 +116,7 @@ public class BridgeService extends Service {
     public static volatile String  MOCK_ERR = "", REASON = "—", PEER = "";
     public static volatile int     SRC_SENT = 0, SINK_RECV = 0;
     public static volatile int     SINK_REBINDS = 0;  // пересозданий приёмника (самолечение)
-    public static volatile int     CAR_SATS = -1, OWN_VIEW = 0, OWN_USED = 0;
+    public static volatile int     CAR_SATS = -1, CAR_VIEW = -1, OWN_VIEW = 0, OWN_USED = 0;
     public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
     public static volatile float   CAR_SPD = -1f;   // скорость из пакета ГУ, м/с
     public static volatile float   RAW_SPD = -1f;   // сырая скорость из пакета ГУ (до модели), м/с
@@ -596,6 +596,7 @@ public class BridgeService extends Service {
             // поле 11: 1 = скорость в пакете от CAN машины (достоверна, в т.ч. ноль на светофоре)
             final boolean spdFromCan = f.length > 11 && "1".equals(f[11].trim());
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
+            CAR_VIEW = (f.length > 9) ? Integer.parseInt(f[9].trim()) : -1;
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
             CAR_LAT = loc.getLatitude(); CAR_LON = loc.getLongitude();

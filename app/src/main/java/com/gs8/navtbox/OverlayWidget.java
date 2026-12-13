@@ -139,9 +139,9 @@ public class OverlayWidget {
         mSig = sig;
         float k = size == 3 ? 1.5f : size == 2 ? 1.2f : 1f;
         mBg.setColor(Color.argb(Math.round(255 * alpha / 100f), 8, 12, 18));
-        mMode.setTextSize(16f * k);
-        mSpd.setTextSize(30f * k);
-        mCoord.setTextSize(12f * k); mAcc.setTextSize(12f * k); mSats.setTextSize(13f * k);
+        mMode.setTextSize(14f * k);
+        mSpd.setTextSize(14f * k);
+        mCoord.setTextSize(14f * k); mAcc.setTextSize(14f * k); mSats.setTextSize(14f * k);
         boolean min = size == 0;
         mSpd.setVisibility(min ? View.GONE : View.VISIBLE);
         mSats.setVisibility(min || !sats ? View.GONE : View.VISIBLE);
@@ -227,11 +227,12 @@ public class OverlayWidget {
         if (HudOut.hasMeter(mCtx)) {
             // На самом ГУ "свои" спутники — это и есть спутники машины: отдельный виджет
             // "в фиксе из скольки видимых", без сравнения с боксом (Task #19).
-            mSats.setText(String.format(Locale.US, "спутн. ГУ: фикс %d из %d видно  (C/N0 %.0f)",
+            mSats.setText(String.format(Locale.US, "спутн. ГУ %d/%d  (C/N0 %.0f)",
                     BridgeService.OWN_USED, BridgeService.OWN_VIEW, BridgeService.OWN_CN0));
         } else {
             // На боксе — сравнение: спутники ГУ (из пакета) vs свои спутники бокса.
-            String carSats = BridgeService.CAR_SATS < 0 ? "—" : String.valueOf(BridgeService.CAR_SATS);
+            String carSats = BridgeService.CAR_SATS < 0 ? "—"
+                    : BridgeService.CAR_SATS + "/" + (BridgeService.CAR_VIEW < 0 ? "?" : String.valueOf(BridgeService.CAR_VIEW));
             mSats.setText(String.format(Locale.US, "спутн: ГУ %s | бокс %d/%d",
                     carSats, BridgeService.OWN_USED, BridgeService.OWN_VIEW));
         }

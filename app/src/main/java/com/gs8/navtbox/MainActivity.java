@@ -29,7 +29,7 @@ import android.widget.Toast;
 import java.util.Locale;
 
 /**
- * NavTBox 3.0: интерфейс «Приборная панель». Слева рейка из трёх разделов (Состояние / Настройки / Для отладки),
+ * NavTBox 3.x: интерфейс «Приборная панель». Слева рейка из трёх разделов (Состояние / Настройки / Для отладки),
  * справа содержимое. Вся работа остаётся в BridgeService, здесь только показ и настройки.
  */
 public class MainActivity extends Activity {
@@ -46,6 +46,8 @@ public class MainActivity extends Activity {
     private View[] mPages = new View[3];
     private LinearLayout[] mNav = new LinearLayout[3];
     private TextView mNavDebugLabel;
+    private boolean mViewGu;          // какой аппарат показываем в «Состоянии» и «Настройках»; по умолчанию — свой
+    private View mLater;              // заглушка для чужого аппарата
 
     // Состояние
     private LinearLayout mBanner; private TextView mBannerDot, mBannerTitle, mBannerSub;
@@ -68,6 +70,13 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         mPrefs = getSharedPreferences(BridgeService.PREFS, MODE_PRIVATE);
         mGu = HudOut.hasMeter(this);
+        mViewGu = mGu;
+        int restorePage = PAGE_STATUS, restoreY = 0;
+        if (b != null) {   // пересоздание (смена темы, поворот, размера): остаёмся на том же разделе
+            restorePage = b.getInt("page", PAGE_STATUS);
+            mViewGu = b.getBoolean("viewGu", mGu);
+            restoreY = b.getInt("scrollY", 0);
+        }
         ui = new Ui(this, isDark());
 
         LinearLayout outer = new LinearLayout(this);
@@ -85,9 +94,18 @@ public class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = ui.text("GS8 Nav TBox · v" + appVersion() + " · " + (mGu ? "это ГУ" : "это бокс"), 20, ui.mut, false);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView back = ui.button("←  Свернуть", false, new Runnable() { public void run() { moveTaskToBack(true); }});
+        // переключатель «ГУ | Бокс» по центру шапки: смотреть состояние и настройки своего или другого аппарата
+        View who = ui.segment(new String[]{"ГУ", "Бокс"}, mViewGu ? 0 : 1, new Ui.IntCb() { public void on(int v) {
+            mViewGu = (v == 0);
+            showPage(mPage);
+        }});
+        top.addView(who, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView back = ui.button("Закрыть окно", false, new Runnable() { public void run() { moveTaskToBack(true); }});
         back.setBackground(ui.shape(ui.card, 28, ui.line));
-        top.addView(back);
+        LinearLayout backBox = ui.hbox();
+        backBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        backBox.addView(back);
+        top.addView(backBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         main.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.d(64)));
 
         mContent = new FrameLayout(this);
@@ -96,12 +114,25 @@ public class MainActivity extends Activity {
         mPages[PAGE_STATUS] = buildStatusPage();
         mPages[PAGE_SETTINGS] = buildSettingsPage();
         mPages[PAGE_DEBUG] = buildDebugPage();
+        mLater = buildLaterPage();
+        mContent.addView(mLater, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         for (View v : mPages) mContent.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(outer);
-        showPage(PAGE_STATUS);
+        showPage(restorePage);
+        if (restoreY > 0 && mPages[PAGE_SETTINGS] instanceof ScrollView) {
+            final ScrollView sv = (ScrollView) mPages[PAGE_SETTINGS]; final int y = restoreY;
+            sv.post(new Runnable() { public void run() { sv.scrollTo(0, y); }});
+        }
         needPerms();
         apply();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle o) {
+        super.onSaveInstanceState(o);
+        o.putInt("page", mPage);
+        o.putBoolean("viewGu", mViewGu);
+        if (mPages[PAGE_SETTINGS] instanceof ScrollView) o.putInt("scrollY", mPages[PAGE_SETTINGS].getScrollY());
     }
 
     // ------------------------------------------------------------------ тема
@@ -147,8 +178,10 @@ public class MainActivity extends Activity {
             p = PAGE_SETTINGS;
         }
         mPage = p;
+        boolean other = (mViewGu != mGu) && p != PAGE_DEBUG;   // чужой аппарат: удалённого доступа пока нет
+        mLater.setVisibility(other ? View.VISIBLE : View.GONE);
         for (int i = 0; i < 3; i++) {
-            mPages[i].setVisibility(i == p ? View.VISIBLE : View.GONE);
+            mPages[i].setVisibility(i == p && !other ? View.VISIBLE : View.GONE);
             boolean on = i == p;
             mNav[i].setBackground(on ? ui.shape(ui.mix(ui.acc, ui.rail, 0.18f), 20, 0) : null);
             int col = on ? ui.acc : ui.mut;
@@ -157,6 +190,22 @@ public class MainActivity extends Activity {
         }
         updateNavDebug();
         render();
+    }
+
+    /** Заглушка: состояние и настройки второго аппарата пока недоступны (ТЗ удалённого управления готово, не реализовано). */
+    private View buildLaterPage() {
+        LinearLayout box = ui.vbox();
+        box.setGravity(Gravity.CENTER);
+        LinearLayout card = ui.vbox();
+        card.setBackground(ui.shape(ui.card, 24, ui.line));
+        card.setPadding(ui.d(48), ui.d(36), ui.d(48), ui.d(36));
+        card.addView(ui.text("Будет доступно позже", 34, ui.tx, true));
+        TextView t = ui.text("Состояние и настройки второго устройства (ГУ с бокса или бокса с ГУ) станут видны здесь, когда появится удалённое управление. "
+            + "Пока настройки этого устройства меняются на нём самом: переключите на вкладку своего устройства.", 22, ui.mut, false);
+        t.setPadding(0, ui.d(14), 0, 0);
+        card.addView(t);
+        box.addView(card, new LinearLayout.LayoutParams(ui.d(900), ViewGroup.LayoutParams.WRAP_CONTENT));
+        return box;
     }
 
     private void updateNavDebug() {
@@ -312,6 +361,11 @@ public class MainActivity extends Activity {
         col.addView(new View(this), new LinearLayout.LayoutParams(1, ui.d(16)));
     }
 
+    // Пометки условий у настроек: что нужно кроме самого переключателя
+    private View[] needRoot() { return new View[]{ ui.need("Нужен root", true) }; }
+    private View[] needMockApp() { return new View[]{ ui.need("Выбрать приложение подмены в «Для разработчиков»", false) }; }
+    private View[] needFw() { return new View[]{ ui.need("Зависит от прошивки ГУ", false) }; }
+
     private View buildSettingsPage() {
         LinearLayout cols = ui.hbox();
         cols.setPadding(0, ui.d(8), 0, ui.d(8));
@@ -358,7 +412,7 @@ public class MainActivity extends Activity {
             g = ui.group("Координаты");
             final String[] sm = {"AUTO", "CAR", "BOX"};
             int si = indexOf(sm, mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO"));
-            ui.row(g, "Источник координат и скорости", "Авто сам выбирает между машиной и боксом",
+            ui.row(g, "Источник координат и скорости", "Авто сам выбирает между машиной и боксом", needMockApp(),
                 ui.segment(new String[]{"Авто", "Только ГУ", "Только бокс"}, si, new Ui.IntCb() { public void on(int v) { setSrcMode(sm[v]); }}));
             final String[] am = {"HU", "BEST"};
             ui.row(g, "Если у машины и бокса разные данные", "Кому доверять в режиме «Авто»",
@@ -371,7 +425,7 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, v).apply();
                     BridgeService.SMOOTH_LVL = v; BridgeService.SMOOTH = v > 0; apply();
                 }}));
-            ui.row(g, "Держать подмену координат всегда", "Yango не уходит на сотовые вышки при сбое связи с ГУ",
+            ui.row(g, "Держать подмену координат всегда", "Yango не уходит на сотовые вышки при сбое связи с ГУ", needMockApp(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_MOCK_STICKY, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, v).apply();
                     BridgeService.MOCK_STICKY = v; return true;
@@ -405,28 +459,19 @@ public class MainActivity extends Activity {
                     try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                     catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
                 }}));
-            ui.row(g, "Манёвры по скриншоту (CV)", "Нужен root на боксе",
+            ui.row(g, "Манёвры по скриншоту (CV)", "Читает стрелки и цифры Yango с экрана", needRoot(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_SCREEN, false), new Ui.BoolCb() { public boolean on(boolean v) { return setCv(v); }}));
-            ui.row(g, "Хост Yango (Car App)", "Yango как приложение для авто на боксе",
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_HOST, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_HOST, v).apply();
-                    BridgeService.HOST_ON = v; apply(); return true;
-                }}));
-            ui.row(g, "Показать карту Yango", "Управляемая карта хоста (сначала включите хост)",
-                ui.button("Открыть", false, new Runnable() { public void run() {
-                    if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
-                    startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
-                }}));
             mHookTag = ui.tag("", Ui.OFF);
-            ui.row(g, "Скрытие подмены от Yango (хук)", "Модуль в Vector/LSPosed, область: только Yango", mHookTag);
+            ui.row(g, "Статус хука скрытия подмены в Yango", "Только индикатор. Хук включается и выключается в приложении Vector (модуль «GS8 Nav TBox», область: только Yango)",
+                new View[]{ ui.need("Нужен root", true), ui.need("Magisk + Vector/LSPosed", false) }, mHookTag);
             mHookTag.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHookHelp(); }});
-            ui.row(g, "Скорость в «Стрелке»", "Как включить «Внешний GPS»",
+            ui.row(g, "Скорость в «Стрелке»", "Как включить «Внешний GPS»", new View[]{ ui.need("Если галочки нет — нужен root", true) },
                 ui.button("Инструкция", false, new Runnable() { public void run() { showStrelkaHelp(); }}));
             left.addView(g); gap(left);
         } else {
             // ---------- Манёвры на HUD (ГУ)
             g = ui.group("Манёвры на HUD");
-            ui.row(g, "Показывать манёвры на HUD", "Вывод на приборную панель",
+            ui.row(g, "Показывать манёвры на HUD", "Вывод на приборную панель", needFw(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_HUD, false), new Ui.BoolCb() { public boolean on(boolean v) { return setHud(v); }}));
             ui.row(g, "Голосовые подсказки поворотов", null,
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS, false), new Ui.BoolCb() { public boolean on(boolean v) { return setTts(v); }}));
@@ -438,7 +483,7 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putInt(BridgeService.K_FINISH_HOLD_S, hold[v]).apply();
                     BridgeService.FINISH_HOLD_S = hold[v]; apply();
                 }}));
-            ui.row(g, "Откуда брать скорость", "GPS или шина CAN машины",
+            ui.row(g, "Откуда брать скорость", "GPS или шина CAN машины", needFw(),
                 ui.segment(new String[]{"GPS", "С машины (CAN)"}, "AUTO_CAN".equals(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")) ? 1 : 0, new Ui.IntCb() { public void on(int v) {
                     if (v == 1 && !CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: CAN-скорость тут недоступна"); return; }
                     mPrefs.edit().putString(BridgeService.K_SPEED_SOURCE, v == 1 ? "AUTO_CAN" : "GPS").apply(); apply();
@@ -523,7 +568,7 @@ public class MainActivity extends Activity {
         g.addView(mChecklistBox);
         ui.row(g, "Настройки локации", null, ui.button("Открыть", false, new Runnable() { public void run() {
             startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); }}));
-        ui.row(g, "Настройки разработчика", "Выбор приложения для подмены координат", ui.button("Открыть", false, new Runnable() { public void run() {
+        ui.row(g, "Настройки разработчика", mGu ? "Пункты для разработчиков" : "Выбор приложения для подмены координат", mGu ? null : needMockApp(), ui.button("Открыть", false, new Runnable() { public void run() {
             try { startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
             catch (Exception e) { toast("Откройте «Для разработчиков» вручную"); } }}));
         ui.row(g, "Батарея без ограничений", "Чтобы система не усыпляла приложение", ui.button("Открыть", false, new Runnable() { public void run() {
@@ -584,12 +629,12 @@ public class MainActivity extends Activity {
         mDebugBody = ui.hbox();
         LinearLayout leftCol = ui.vbox();
         LinearLayout g = ui.group("Инструменты");
-        ui.row(g, "Сбор кадров экрана", "Нужен accessibility на боксе. Занимает диск",
+        ui.row(g, "Сбор кадров экрана", "Занимает диск", mGu ? null : new View[]{ ui.need("Спец. возможности на боксе", false) },
             ui.toggle(mPrefs.getBoolean(BridgeService.K_SCAP, false), new Ui.BoolCb() { public boolean on(boolean v) {
                 mPrefs.edit().putBoolean(BridgeService.K_SCAP, v).apply();
                 BridgeService.SCAP_ON = v && mPrefs.getBoolean(BridgeService.K_DEBUG, false); apply(); return true; }}));
         if (!mGu) {
-            ui.row(g, "Тест: сдвиг координат +1 км", "Проверка, что навигатор берёт подмену",
+            ui.row(g, "Тест: сдвиг координат +1 км", "Проверка, что навигатор берёт подмену", needMockApp(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_OFFSET, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_OFFSET, v).apply(); BridgeService.TEST_OFFSET = v; apply(); return true; }}));
         }
@@ -801,13 +846,14 @@ public class MainActivity extends Activity {
                 "пакетов от ГУ: " + BridgeService.SINK_RECV);
         }
         // 1 координаты
-        String carSats = BridgeService.CAR_SATS < 0 ? "?" : String.valueOf(BridgeService.CAR_SATS);
+        String carSats = BridgeService.CAR_SATS < 0 ? "?"
+                : BridgeService.CAR_SATS + "/" + (BridgeService.CAR_VIEW < 0 ? "?" : String.valueOf(BridgeService.CAR_VIEW));
         if (mGu) {
             ui.setStat(mCards[1], BridgeService.OWN_USED >= 4 ? Ui.OK : Ui.WARN, "Со спутников ГУ", null,
-                "в фиксе " + BridgeService.OWN_USED + " из " + BridgeService.OWN_VIEW + " видимых");
+                "спутников в фиксе/видно: " + BridgeService.OWN_USED + "/" + BridgeService.OWN_VIEW);
         } else {
             ui.setStat(mCards[1], !sink ? Ui.OFF : car ? Ui.OK : Ui.WARN, !sink ? "—" : car ? "С машины" : "Свои, бокса", null,
-                "спутников: машина " + carSats + " · бокс " + BridgeService.OWN_USED
+                "спутников (фикс/видно): машина " + carSats + " · бокс " + BridgeService.OWN_USED + "/" + BridgeService.OWN_VIEW
                 + (BridgeService.CAR_ACC >= 0 ? String.format(Locale.US, " · ±%.0f м", BridgeService.CAR_ACC) : ""));
         }
         // 2 скорость
