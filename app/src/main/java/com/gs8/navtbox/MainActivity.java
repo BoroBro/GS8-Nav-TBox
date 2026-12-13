@@ -461,18 +461,18 @@ public class MainActivity extends Activity {
                 }}));
             ui.row(g, "Манёвры по скриншоту (CV)", "Читает стрелки и цифры Yango с экрана", needRoot(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_SCREEN, false), new Ui.BoolCb() { public boolean on(boolean v) { return setCv(v); }}));
-            ui.row(g, "Хост Yango (Car App)", "Yango как приложение для авто на боксе",
+            ui.row(g, "Yango как приложение для авто", "Ещё один источник поворотов: Yango отдаёт маршрут напрямую, без чтения экрана. Работает не на всех версиях Yango",
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_HOST, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_HOST, v).apply();
                     BridgeService.HOST_ON = v; apply(); return true;
                 }}));
-            ui.row(g, "Показать карту Yango", "Управляемая карта хоста (сначала включите хост)",
+            ui.row(g, "Показать карту Yango", "Карта Yango на весь экран (сначала включите «Yango как приложение для авто»)",
                 ui.button("Открыть", false, new Runnable() { public void run() {
-                    if (!BridgeService.HOST_ON) { toast("Сначала включите «Хост Yango»"); return; }
+                    if (!BridgeService.HOST_ON) { toast("Сначала включите «Yango как приложение для авто»"); return; }
                     startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
                 }}));
             mHookTag = ui.tag("", Ui.OFF);
-            ui.row(g, "Скрытие подмены от Yango (хук)", "Модуль в Vector/LSPosed, область: только Yango",
+            ui.row(g, "Скрытие подмены от Yango (хук)", "Только статус. Включается и выключается в приложении Vector (модуль «GS8 Nav TBox», область: только Yango)",
                 new View[]{ ui.need("Нужен root", true), ui.need("Magisk + Vector/LSPosed", false) }, mHookTag);
             mHookTag.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHookHelp(); }});
             ui.row(g, "Скорость в «Стрелке»", "Как включить «Внешний GPS»", new View[]{ ui.need("Если галочки нет — нужен root", true) },
