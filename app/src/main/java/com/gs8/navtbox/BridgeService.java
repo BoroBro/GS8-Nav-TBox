@@ -780,8 +780,10 @@ public class BridgeService extends Service {
             }
             mProviderAdded = !mAddedProv.isEmpty();
             MOCK_ACTIVE = mAddedProv.contains(LocationManager.GPS_PROVIDER);
+            gmsMockMode(MOCK_ACTIVE);
             if (MOCK_ACTIVE && mCarLoc != null) injectAll(mCarLoc);
         } else {
+            gmsMockMode(false);
             MOCK_ACTIVE = false;
             for (String prov : mAddedProv) {
                 try { mLm.setTestProviderEnabled(prov, false); } catch (Exception ignore) {}
@@ -792,8 +794,28 @@ public class BridgeService extends Service {
         }
     }
 
+    // --- Google Play Services fused: GMS не отдаёт приложениям (Yango) mock платформенных провайдеров,
+    // поэтому Yango видел настоящий fused по Wi-Fi/вышкам (acc ~60 м, скорость ~0). Подаём фикс и в GMS.
+    private com.google.android.gms.location.FusedLocationProviderClient mGms;
+    private boolean mGmsMock = false;
+
+    private void gmsMockMode(boolean on) {
+        try {
+            if (mGms == null) mGms = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this);
+            mGms.setMockMode(on);
+            mGmsMock = on;
+        } catch (Throwable t) { mGmsMock = false; }
+    }
+
+    private void gmsInject(Location base) {
+        if (!mGmsMock || mGms == null) return;
+        try { mGms.setMockLocation(cloneFor(LocationManager.GPS_PROVIDER, base)); }
+        catch (Throwable ignore) {}
+    }
+
     /** Отдаёт фикс во все подменённые провайдеры (у каждого — своё имя провайдера). */
     private void injectAll(Location base) {
+        gmsInject(base);
         for (String prov : mAddedProv) {
             try { mLm.setTestProviderLocation(prov, cloneFor(prov, base)); }
             catch (Exception e) { /* отдельный провайдер мог отвалиться — не критично */ }
