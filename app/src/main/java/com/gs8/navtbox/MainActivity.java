@@ -630,11 +630,11 @@ public class MainActivity extends Activity {
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_HUD, false), new Ui.BoolCb() { public boolean on(boolean v) { return setHud(v); }}));
             ui.row(g, "Голосовые подсказки поворотов", null,
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS, false), new Ui.BoolCb() { public boolean on(boolean v) { return setTts(v); }}));
-            final String[] chv = {"MEDIA", "NAV", "ACC"};
+            final String[] chv = {"MEDIA", "GIS", "GIS11"};
             int ci = 0; String curC = mPrefs.getString(BridgeService.K_TTS_CH, "MEDIA");
             for (int i = 0; i < chv.length; i++) if (chv[i].equals(curC)) ci = i;
-            ui.row(g, "Канал озвучки", "Медиа — как у штатной карты; Навигация; Спец. — поток 10", 
-                ui.segment(new String[]{"Медиа", "Навигация", "Спец. (10)"}, ci, new Ui.IntCb() { public void on(int v) {
+            ui.row(g, "Канал озвучки", "Навигация ГУ (GIS): отдельная громкость навигации; Медиа: громкость музыки", 
+                ui.segment(new String[]{"Медиа", "Навигация ГУ", "Нав. (поток 11)"}, ci, new Ui.IntCb() { public void on(int v) {
                     if (cfgLocked()) return;
                     mPrefs.edit().putString(BridgeService.K_TTS_CH, chv[v]).apply();
                     TtsAnnouncer.channel = chv[v];
