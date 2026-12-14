@@ -232,18 +232,18 @@ public class MainActivity extends Activity {
 
         mBanner = ui.hbox();
         mBanner.setGravity(Gravity.CENTER_VERTICAL);
-        mBanner.setPadding(ui.d(32), ui.d(20), ui.d(32), ui.d(20));
-        mBannerDot = ui.text("●", 36, ui.ok, false);
+        mBanner.setPadding(ui.d(26), ui.d(12), ui.d(26), ui.d(12));
+        mBannerDot = ui.text("●", 28, ui.ok, false);
         mBanner.addView(mBannerDot);
         LinearLayout bt = ui.vbox();
         bt.setPadding(ui.d(22), 0, 0, 0);
-        mBannerTitle = ui.text("", 34, ui.tx, true);
-        mBannerSub = ui.text("", 20, ui.mut, false);
-        mBannerSub.setPadding(0, ui.d(4), 0, 0);
+        mBannerTitle = ui.text("", 27, ui.tx, true);
+        mBannerSub = ui.text("", 17, ui.mut, false);
+        mBannerSub.setPadding(0, ui.d(2), 0, 0);
         bt.addView(mBannerTitle); bt.addView(mBannerSub);
         mBanner.addView(bt);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = ui.d(8); bp.bottomMargin = ui.d(16);
+        bp.topMargin = ui.d(4); bp.bottomMargin = ui.d(12);
         page.addView(mBanner, bp);
 
         String[] titles = {"Связь с ГУ", "Откуда координаты", "Скорость", "Манёвры на HUD", "Голосовые подсказки", "Чтение навигатора"};
@@ -255,14 +255,14 @@ public class MainActivity extends Activity {
                 Ui.StatCard sc = ui.statCard(titles[r * 3 + c]);
                 mCards[r * 3 + c] = sc;
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-                if (c > 0) cp.leftMargin = ui.d(18);
+                if (c > 0) cp.leftMargin = ui.d(12);
                 row.addView(sc.view, cp);
             }
-            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-            if (r > 0) rp.topMargin = ui.d(18);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.d(150));
+            if (r > 0) rp.topMargin = ui.d(12);
             grid.addView(row, rp);
         }
-        page.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        page.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // большие переключатели-«таблетки»
         LinearLayout pills = ui.hbox();
@@ -270,20 +270,20 @@ public class MainActivity extends Activity {
             final int idx = i;
             LinearLayout pill = ui.hbox();
             pill.setGravity(Gravity.CENTER_VERTICAL);
-            pill.setBackground(ui.shape(ui.card, 44, ui.line));
-            pill.setPadding(ui.d(30), 0, ui.d(14), 0);
-            TextView lab = ui.text(pillLabel(i), 23, ui.tx, false);
+            pill.setBackground(ui.shape(ui.card, 34, ui.line));
+            pill.setPadding(ui.d(22), 0, ui.d(10), 0);
+            TextView lab = ui.text(pillLabel(i), 19, ui.tx, false);
             pill.addView(lab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             Ui.Toggle t = ui.toggle(pillState(i), new Ui.BoolCb() { public boolean on(boolean v) { return setPill(idx, v); }});
             mPills[i] = t;
             pill.addView(t);
-            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, ui.d(88), 1f);
-            if (i > 0) pp.leftMargin = ui.d(18);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, ui.d(64), 1f);
+            if (i > 0) pp.leftMargin = ui.d(12);
             pills.addView(pill, pp);
             if (!pillVisible(i)) pill.setVisibility(View.GONE);
         }
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pl.topMargin = ui.d(16);
+        pl.topMargin = ui.d(12);
         page.addView(pills, pl);
         return page;
     }
@@ -500,7 +500,7 @@ public class MainActivity extends Activity {
     }
 
     private void gap(LinearLayout col) {
-        col.addView(new View(this), new LinearLayout.LayoutParams(1, ui.d(16)));
+        col.addView(new View(this), new LinearLayout.LayoutParams(1, ui.d(10)));
     }
 
     // Пометки условий у настроек: что нужно кроме самого переключателя
@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
         LinearLayout left = ui.vbox(), right = ui.vbox();
         LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        l2.leftMargin = ui.d(18);
+        l2.leftMargin = ui.d(14);
         cols.addView(left, l1); cols.addView(right, l2);
 
         // ---------- Роль и связь

@@ -112,17 +112,17 @@ public class OverlayWidget {
     private void build() {
         mRoot = new LinearLayout(mCtx);
         mRoot.setOrientation(LinearLayout.VERTICAL);
-        mRoot.setPadding(dp(14), dp(8), dp(14), dp(8));
+        mRoot.setPadding(dp(10), dp(5), dp(10), dp(5));
 
         mBg = new GradientDrawable();
-        mBg.setCornerRadius(dp(16));
+        mBg.setCornerRadius(dp(12));
         mBg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
         mRoot.setBackground(mBg);
 
-        mMode  = row(16f, boldMono());
+        mMode  = row(16f, boldMono());   // «● МАШИНА 62 км/ч»: режим и скорость в одной строке
         mCoord = row(12f, null);
-        mAcc   = row(12f, null);
-        mSats  = row(13f, null);
+        mAcc   = row(12f, null);         // «±3.2 м · ГУ 12/20»: точность и спутники в одной строке
+        mSats  = row(13f, null);         // оставлен для совместимости, не показывается
         mSats.setTextColor(Color.argb(210, 255, 255, 255));
         mSig = "";
     }
@@ -138,10 +138,10 @@ public class OverlayWidget {
         mSig = sig;
         float k = size == 3 ? 1.5f : size == 2 ? 1.2f : 1f;
         mBg.setColor(Color.argb(Math.round(255 * alpha / 100f), 8, 12, 18));
-        mMode.setTextSize(14f * k);
-        mCoord.setTextSize(14f * k); mAcc.setTextSize(14f * k); mSats.setTextSize(14f * k);
+        mMode.setTextSize(13f * k);
+        mCoord.setTextSize(11f * k); mAcc.setTextSize(11f * k); mSats.setTextSize(11f * k);
         boolean min = size == 0;
-        mSats.setVisibility(min || !sats ? View.GONE : View.VISIBLE);
+        mSats.setVisibility(View.GONE);
         mCoord.setVisibility(min || !coord ? View.GONE : View.VISIBLE);
         mAcc.setVisibility(min ? View.GONE : View.VISIBLE);   // точность и скорость показываем всегда (скорость только здесь)
         if (mWm != null && mRoot != null) { try { mWm.updateViewLayout(mRoot, mLp); } catch (Exception ignore) {} }
@@ -216,21 +216,21 @@ public class OverlayWidget {
 
         if (lat == 0 && lon == 0) mCoord.setText("координат нет");
         else mCoord.setText(String.format(Locale.US, "%.5f, %.5f", lat, lon));
-        mAcc.setText(String.format(Locale.US, "%s   %s",
-                acc > 0 ? ("±" + String.format(Locale.US, "%.1f", acc) + " м") : "± —",
-                spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч"));
+        String spdTxt = spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + " км/ч") : "— км/ч";
+        mMode.setText(mMode.getText() + "  " + spdTxt);   // скорость одна, рядом с режимом
+        String accTxt = acc > 0 ? ("±" + String.format(Locale.US, "%.1f", acc) + " м") : "± —";
 
         if (HudOut.hasMeter(mCtx)) {
             // На самом ГУ "свои" спутники — это и есть спутники машины: отдельный виджет
             // "в фиксе из скольки видимых", без сравнения с боксом (Task #19).
-            mSats.setText(String.format(Locale.US, "спутн. ГУ %d/%d  (C/N0 %.0f)",
-                    BridgeService.OWN_USED, BridgeService.OWN_VIEW, BridgeService.OWN_CN0));
+            mAcc.setText(accTxt + (mPrefs.getBoolean(BridgeService.K_OVL_SATS, true)
+                    ? String.format(Locale.US, " · %d/%d", BridgeService.OWN_USED, BridgeService.OWN_VIEW) : ""));
         } else {
             // На боксе — сравнение: спутники ГУ (из пакета) vs свои спутники бокса.
             String carSats = BridgeService.CAR_SATS < 0 ? "—"
                     : BridgeService.CAR_SATS + "/" + (BridgeService.CAR_VIEW < 0 ? "?" : String.valueOf(BridgeService.CAR_VIEW));
-            mSats.setText(String.format(Locale.US, "спутн: ГУ %s | бокс %d/%d",
-                    carSats, BridgeService.OWN_USED, BridgeService.OWN_VIEW));
+            mAcc.setText(accTxt + (mPrefs.getBoolean(BridgeService.K_OVL_SATS, true)
+                    ? String.format(Locale.US, " · ГУ %s · бокс %d/%d", carSats, BridgeService.OWN_USED, BridgeService.OWN_VIEW) : ""));
         }
     }
 
