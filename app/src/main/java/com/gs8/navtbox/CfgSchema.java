@@ -43,6 +43,8 @@ public final class CfgSchema {
         new Def(BridgeService.K_DIST_OFS, G_HUD, "Поправка дистанции", "м; к дистанции при входе в ближний режим", I, -150, 100, 10, null, null, null, "0", false),
         new Def(BridgeService.K_NEAR_ON, G_NEAR, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango", B, 0, 0, 0, null, null, null, "1", false),
         new Def(BridgeService.K_NEAR_THR, G_NEAR, "Включать, когда до манёвра меньше", "м, 50–350 с шагом 50", I, 50, 350, 50, null, null, null, "200", false),
+        new Def(BridgeService.K_NEAR_ZERO_S, G_NEAR, "Сколько держать «0 м» после манёвра", "потом HUD гаснет до нового манёвра", I, 0, 0, 0,
+            new int[]{2, 3, 5, 7, 10}, null, new String[]{"2 с", "3 с", "5 с", "7 с", "10 с"}, "5", false),
         new Def(BridgeService.K_NEAR_COEF, G_NEAR, "Коэффициент пути", "%, −6: считать на 6 % меньше пройденного", I, -30, 30, 1, null, null, null, "0", false),
     };
 
