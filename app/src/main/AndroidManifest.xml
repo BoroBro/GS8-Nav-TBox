@@ -4,6 +4,7 @@
 
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_LOCATION_EXTRA_COMMANDS" />
     <!-- Android 10+ не отдаёт геолокацию в фоне без этого разрешения: наблюдалось на боксе
          (Android 15) — пока приложение свёрнуто, onLocationChanged не вызывается, и свои
          спутники с фиксом не видны. Подстановку это не затрагивает. Выдаётся вручную,
