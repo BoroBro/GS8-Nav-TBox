@@ -630,6 +630,15 @@ public class MainActivity extends Activity {
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_HUD, false), new Ui.BoolCb() { public boolean on(boolean v) { return setHud(v); }}));
             ui.row(g, "Голосовые подсказки поворотов", null,
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS, false), new Ui.BoolCb() { public boolean on(boolean v) { return setTts(v); }}));
+            final String[] chv = {"MEDIA", "GIS", "GIS11"};
+            int ci = 1; String curC = mPrefs.getString(BridgeService.K_TTS_CH, "GIS");
+            for (int i = 0; i < chv.length; i++) if (chv[i].equals(curC)) ci = i;
+            ui.row(g, "Канал озвучки", "Навигация ГУ (GIS): отдельная громкость навигации; Медиа: громкость музыки", 
+                ui.segment(new String[]{"Медиа", "Навигация ГУ", "Нав. (поток 11)"}, ci, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putString(BridgeService.K_TTS_CH, chv[v]).apply();
+                    TtsAnnouncer.channel = chv[v];
+                }}));
             final int[] hold = {0, 3, 5, 7, 10, 15};
             int hi = 3; int curH = mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7);
             for (int i = 0; i < hold.length; i++) if (hold[i] == curH) hi = i;
@@ -712,6 +721,16 @@ public class MainActivity extends Activity {
             ui.button("Открыть", false, new Runnable() { public void run() { askOverlayPerm(); }}));
         right.addView(g); gap(right);
 
+        // ---------- Watchdog и GNSS
+        g = ui.group("Watchdog и GNSS");
+        mWdLive = ui.text("", 20, ui.tx, false);
+        mWdLive.setPadding(ui.d(30), ui.d(8), ui.d(30), ui.d(8));
+        g.addView(mWdLive);
+        ui.row(g, "Перезапустить GNSS", "Переподписка на спутники и запрос времени/XTRA у системы. Без root, на этом устройстве",
+            ui.button("Перезапустить", false, new Runnable() { public void run() {
+                toast(BridgeService.forceGnssNow() ? "GNSS перезапускается" : "Сервис не запущен"); }}));
+        right.addView(g); gap(right);
+
         // ---------- Система
         g = ui.group("Система");
         ui.row(g, "Тема", "Авто: ночью тёмная",
@@ -740,6 +759,59 @@ public class MainActivity extends Activity {
     }
 
     private Ui.Toggle mWidgetToggle;
+    private TextView mWdLive;
+
+    private static String ago(long ms) {
+        if (ms < 0) return "—";
+        long s = ms / 1000;
+        return s < 90 ? s + " с назад" : (s / 60) + " мин назад";
+    }
+
+    /** Коротко: что с GNSS этого устройства (для карточки и настроек). */
+    private String ownGnssLine() {
+        long fa = BridgeService.ownFixAgeS();
+        String fix = fa < 0 ? "фикса ещё не было" : (fa < 3 ? "фикс есть" : "нет фикса " + fa + " с");
+        return "GNSS: в фиксе " + BridgeService.OWN_USED + " из " + BridgeService.OWN_VIEW + " · " + fix;
+    }
+
+    private String wdText() {
+        long now = SystemClock.elapsedRealtime();
+        StringBuilder b = new StringBuilder();
+        b.append(mGu ? "Это ГУ" : "Это бокс").append('\n');
+        if (!mGu) {
+            boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
+            b.append("Режим источника: ").append(mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO"))
+             .append(" (арбитр ").append(mPrefs.getString(BridgeService.K_ARB_MODE, "HU")).append(")\n");
+            b.append("Сейчас: ").append(!sink ? "приёмник выключен" : BridgeService.MOCK_ACTIVE ? "координаты ГУ (машина)" : "GPS бокса").append('\n');
+            long ra = BridgeService.REASON_AT == 0 ? -1 : System.currentTimeMillis() - BridgeService.REASON_AT;
+            b.append("Причина: ").append(BridgeService.REASON).append(ra < 0 ? "" : " (" + ago(ra) + ")").append('\n');
+            long pk = BridgeService.LAST_PKT_MS == 0 ? -1 : now - BridgeService.LAST_PKT_MS;
+            b.append("Координаты от ГУ: ").append(pk < 0 ? "не приходили" : ago(pk))
+             .append(" · спутников ").append(BridgeService.CAR_SATS < 0 ? "?" : BridgeService.CAR_SATS + "/" + BridgeService.CAR_VIEW).append('\n');
+            if (BridgeService.GU_ST_RT == 0) b.append("GNSS ГУ: состояние не получено (нужна версия 3.6 на ГУ)\n");
+            else {
+                long ga = now - BridgeService.GU_ST_RT;
+                b.append("GNSS ГУ: в фиксе ").append(BridgeService.GU_USED).append(" из ").append(BridgeService.GU_VIEW)
+                 .append(" · ").append(BridgeService.GU_FIX_AGE_S < 0 ? "фикса не было" : BridgeService.GU_FIX_AGE_S < 3 ? "фикс есть" : "нет фикса " + BridgeService.GU_FIX_AGE_S + " с")
+                 .append(" · перезапусков ").append(BridgeService.GU_KICKS)
+                 .append(BridgeService.GU_PROV_ON ? "" : " · GPS ВЫКЛЮЧЕН в системе")
+                 .append(" (данные ").append(ago(ga)).append(")\n");
+            }
+            b.append("GNSS бокса: ");
+        } else b.append("GNSS ГУ: ");
+        long fa = BridgeService.ownFixAgeS();
+        long sa = BridgeService.OWN_STATUS_RT == 0 ? -1 : now - BridgeService.OWN_STATUS_RT;
+        b.append("в фиксе ").append(BridgeService.OWN_USED).append(" из ").append(BridgeService.OWN_VIEW)
+         .append(" · ").append(fa < 0 ? "фикса не было" : fa < 3 ? "фикс есть" : "нет фикса " + fa + " с")
+         .append(String.format(Locale.US, " · C/N0 %.0f", BridgeService.OWN_CN0))
+         .append(BridgeService.GPS_PROV_ON ? "" : " · GPS ВЫКЛЮЧЕН в системе").append('\n');
+        b.append("Статус спутников обновлялся: ").append(sa < 0 ? "ни разу" : ago(sa)).append('\n');
+        b.append("Watchdog: перезапусков ").append(BridgeService.GNSS_KICKS)
+         .append(BridgeService.WD_KICK_RT == 0 ? "" : ", последний " + ago(now - BridgeService.WD_KICK_RT)).append('\n');
+        b.append("Последнее действие: ").append(BridgeService.WD_ACTION).append('\n');
+        b.append("Время/XTRA: ").append(BridgeService.WD_EXTRA);
+        return b.toString();
+    }
 
     private LinearLayout stepperView(LinearLayout stepperRoot, final Runnable minus, final Runnable plus) {
         // первый и последний дочерние элементы степпера — кнопки − и +
@@ -1035,12 +1107,16 @@ public class MainActivity extends Activity {
         String carSats = BridgeService.CAR_SATS < 0 ? "?"
                 : BridgeService.CAR_SATS + "/" + (BridgeService.CAR_VIEW < 0 ? "?" : String.valueOf(BridgeService.CAR_VIEW));
         if (mGu) {
-            ui.setStat(mCards[1], BridgeService.OWN_USED >= 4 ? Ui.OK : Ui.WARN, "Со спутников ГУ", null,
-                "спутников в фиксе/видно: " + BridgeService.OWN_USED + "/" + BridgeService.OWN_VIEW);
+            long fa = BridgeService.ownFixAgeS();
+            ui.setStat(mCards[1], (fa >= 0 && fa < 5) ? Ui.OK : Ui.WARN, "Со спутников ГУ", null,
+                ownGnssLine() + "\nWatchdog: " + BridgeService.GNSS_KICKS + " перезапусков");
         } else {
             ui.setStat(mCards[1], !sink ? Ui.OFF : car ? Ui.OK : Ui.WARN, !sink ? "—" : car ? "С машины" : "Свои, бокса", null,
                 "спутников (фикс/видно): машина " + carSats + " · бокс " + BridgeService.OWN_USED + "/" + BridgeService.OWN_VIEW
-                + (BridgeService.CAR_ACC >= 0 ? String.format(Locale.US, " · ±%.0f м", BridgeService.CAR_ACC) : ""));
+                + (BridgeService.CAR_ACC >= 0 ? String.format(Locale.US, " · ±%.0f м", BridgeService.CAR_ACC) : "")
+                + (BridgeService.GU_ST_RT != 0 && now - BridgeService.GU_ST_RT < 15000
+                    ? "\nГУ: " + BridgeService.GU_USED + "/" + BridgeService.GU_VIEW + (BridgeService.GU_FIX_AGE_S >= 3 ? ", нет фикса " + BridgeService.GU_FIX_AGE_S + " с" : "") : "")
+                + (sink ? "\nПочему так: " + BridgeService.REASON : ""));
         }
         // 2 скорость
         float spd = mGu ? BridgeService.EFF_SPD : (car ? BridgeService.CAR_SPD : BridgeService.EFF_SPD);
@@ -1073,6 +1149,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) mPills[i].set(pillState(i));
         if (mWidgetToggle != null) mWidgetToggle.set(mPrefs.getBoolean(BridgeService.K_OVERLAY, false));
         updateNavDebug();
+        if (mWdLive != null) mWdLive.setText(wdText());
     }
 
     private void renderChecklist() {

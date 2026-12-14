@@ -1,7 +1,12 @@
 package com.gs8.navtbox;
 
 import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 
 import java.util.List;
@@ -21,6 +26,15 @@ public class TtsAnnouncer {
     public static volatile boolean ruOk = false;        // русский язык доступен
     public static volatile String  status = "не инициализирован";
 
+    /** Канал озвучки: MEDIA — USAGE_MEDIA (stream 3, громкость музыки);
+     *  GIS — канал навигации ГУ (ATCAudioManager: USAGE_GIS=17, CONTENT_TYPE_GIS=5, STREAM_GIS=11), отдельный ползунок
+     *  «навигация»; GIS11 — тот же поток через KEY_PARAM_STREAM=11 без AudioAttributes (запасной способ). */
+    public static volatile String channel = "GIS";
+    private String initChannel = "GIS";
+    private Context appCtx;
+
+    private AudioManager am;
+    private AudioFocusRequest focusReq;
     private TextToSpeech tts;
     private volatile boolean ready = false;
     private String lastKey = "";
@@ -28,6 +42,8 @@ public class TtsAnnouncer {
 
     public void init(final Context ctx) {
         if (tts != null) return;
+        appCtx = ctx.getApplicationContext(); initChannel = channel;
+        try { am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignore) {}
         try {
             tts = new TextToSpeech(ctx.getApplicationContext(), new TextToSpeech.OnInitListener() {
                 @Override public void onInit(int st) {
@@ -45,6 +61,13 @@ public class TtsAnnouncer {
                     try { List<TextToSpeech.EngineInfo> es = tts.getEngines(); engines = es == null ? 0 : es.size(); }
                     catch (Throwable ignore) {}
                     status = "движков " + engines + ", рус голос: " + (ruOk ? "да" : "нет");
+                    try {
+                        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                            @Override public void onStart(String id) {}
+                            @Override public void onDone(String id) { abandonFocus(); }
+                            @Override public void onError(String id) { abandonFocus(); }
+                        });
+                    } catch (Throwable ignore) {}
                     ready = true;
                     Log.i(TAG, status);
                 }
@@ -57,6 +80,9 @@ public class TtsAnnouncer {
 
     /** Озвучить манёвр, если изменились тип или зона дистанции. Безопасно звать каждый тик. */
     public void announce(int tbt, int distMeters) {
+        if (tts != null && !channel.equals(initChannel) && appCtx != null) {   // смена канала: GIS11 требует движок без AudioAttributes
+            ready = false; shutdown(); init(appCtx); return;
+        }
         if (!ready || tts == null) return;
         String phrase = NavParsers.tbtToPhraseRu(tbt);
         if (phrase.isEmpty() && tbt != NavParsers.TBT_DESTINATION) return;
@@ -74,12 +100,57 @@ public class TtsAnnouncer {
         } else {
             say = phrase;
         }
-        try { tts.speak(say, TextToSpeech.QUEUE_FLUSH, null, "nav-" + now); }
-        catch (Throwable t) { Log.w(TAG, "speak", t); }
+        try {
+            Bundle params = null;
+            AudioAttributes aa = attrs();
+            if ("GIS11".equals(channel)) {
+                params = new Bundle();
+                params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11);   // STREAM_GIS
+            } else {
+                tts.setAudioAttributes(aa);
+            }
+            requestFocus(aa);
+            if (tts.speak(say, TextToSpeech.QUEUE_FLUSH, params, "nav-" + now) != TextToSpeech.SUCCESS) abandonFocus();
+        } catch (Throwable t) { Log.w(TAG, "speak", t); abandonFocus(); }
+    }
+
+    private static AudioAttributes attrs() {
+        AudioAttributes.Builder b = new AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SPEECH);
+        if ("GIS".equals(channel)) {
+            b.setUsage(17);
+            AudioAttributes a = b.build();
+            if (a.getUsage() != 17) {   // Builder не принял кастомный usage: ставим поля напрямую
+                try { java.lang.reflect.Field f = AudioAttributes.class.getDeclaredField("mUsage"); f.setAccessible(true); f.setInt(a, 17); }
+                catch (Throwable t) { Log.w(TAG, "usage17", t); }
+            }
+            try { java.lang.reflect.Field f = AudioAttributes.class.getDeclaredField("mContentType"); f.setAccessible(true); f.setInt(a, 5); }
+            catch (Throwable ignore) {}
+            return a;
+        }
+        b.setUsage(AudioAttributes.USAGE_MEDIA);
+        return b.build();
+    }
+
+    /** Как у штатной карты: просим кратковременный фокус с приглушением остальных. */
+    private void requestFocus(AudioAttributes aa) {
+        if (am == null) return;
+        abandonFocus();
+        try {
+            focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(aa).setWillPauseWhenDucked(false).build();
+            am.requestAudioFocus(focusReq);
+        } catch (Throwable t) { Log.w(TAG, "focus", t); focusReq = null; }
+    }
+
+    private void abandonFocus() {
+        AudioFocusRequest r = focusReq; focusReq = null;
+        if (r == null || am == null) return;
+        try { am.abandonAudioFocusRequest(r); } catch (Throwable ignore) {}
     }
 
     public void shutdown() {
         ready = false;
+        abandonFocus();
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignore) {} tts = null; }
     }
 

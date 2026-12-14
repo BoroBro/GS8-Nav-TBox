@@ -77,6 +77,7 @@ public class BridgeService extends Service {
     public static volatile boolean DEBUG_ON = false;
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
+    public static final String K_TTS_CH  = "tts_channel";      // канал озвучки: MEDIA / NAV / ACC
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
@@ -97,6 +98,7 @@ public class BridgeService extends Service {
     private static final float  TURN_MAX    = 30f;   // град/с, ограничение угловой скорости
     private static final long  FIX_STALE_MS = 15000; // был фикс и пропал дольше -> пнуть GNSS
     private static final long  WATCH_MS     = 4000;  // период watchdog
+    private static final long  STATUS_DEAD_MS = 20000; // GnssStatus не приходил -> HAL завис
     private static final long  KICK_GAP_MS  = 90000; // не пинать GNSS чаще
     private static final long  COLD_KICK_MS  = 180000; // холодный старт без фикса: кик совсем редко
     private static final long  HEAL_MS       = 10000; // нет пакетов дольше -> пересоздать приёмник
@@ -118,6 +120,9 @@ public class BridgeService extends Service {
     public static volatile int     SINK_REBINDS = 0;  // пересозданий приёмника (самолечение)
     public static volatile int     CAR_SATS = -1, CAR_VIEW = -1, OWN_VIEW = 0, OWN_USED = 0;
     public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
+    public static volatile boolean HYBRID_SPD = false; // AUTO: ГУ потерял GPS, координаты свои (бокс), скорость остаётся с CAN машины
+    private volatile long  mCanSpdRtMs = 0;            // когда последний раз пришла скорость от CAN (флаг пакета GB2)
+    private volatile float mCanSpdMs = -1f;
     public static volatile float   CAR_SPD = -1f;   // скорость из пакета ГУ, м/с
     public static volatile float   RAW_SPD = -1f;   // сырая скорость из пакета ГУ (до модели), м/с
     public static volatile double  CAR_LAT = 0, CAR_LON = 0;
@@ -133,6 +138,19 @@ public class BridgeService extends Service {
     public static volatile int     INJECTED = 0;        // сколько подстановок сделано
     public static volatile String  LAST_FIX = "";
     public static volatile int     GNSS_KICKS = 0;     // сколько раз watchdog перезапускал GNSS
+    // ---- состояние Watchdog/GNSS для экрана (v3.6) ----
+    public static volatile long    OWN_STATUS_RT = 0;  // когда последний раз пришёл GnssStatus (elapsedRealtime)
+    public static volatile long    OWN_FIX_RT = 0;     // когда последний раз был свой фикс (elapsedRealtime), 0 = не было
+    public static volatile long    WD_KICK_RT = 0;     // время последнего перезапуска GNSS
+    public static volatile String  WD_ACTION = "ещё не срабатывал"; // что сделал watchdog в последний раз и почему
+    public static volatile String  WD_EXTRA = "—";     // итог команд force_time/xtra
+    public static volatile boolean GPS_PROV_ON = true; // GPS-провайдер включён в системе
+    public static volatile long    REASON_AT = 0;      // когда сменилась причина переключения (wall clock)
+    // состояние GNSS ГУ, пришедшее на бокс служебным пакетом GS1 (приходит и когда у ГУ нет фикса)
+    public static volatile long    GU_ST_RT = 0;       // когда пришёл последний GS1 (elapsedRealtime)
+    public static volatile int     GU_USED = -1, GU_VIEW = -1, GU_KICKS = 0;
+    public static volatile int     GU_FIX_AGE_S = -1;  // сколько секунд у ГУ нет фикса (-1: фикса не было)
+    public static volatile boolean GU_PROV_ON = true;
     public static volatile int     PKT_LOSS = 0;       // оценка потерянных пакетов (по seq)
     public static volatile String  SRC_MODE = "AUTO";  // источник координат и скорости на боксе: AUTO / CAR / BOX
     public static volatile String  ARB_MODE = "HU";    // режим арбитра
@@ -309,6 +327,8 @@ public class BridgeService extends Service {
         SRC_MODE    = mPrefs.getString(K_SRC_MODE, "AUTO");
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
+        String ch = mPrefs.getString(K_TTS_CH, "GIS");
+        TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = DEBUG_ON && mPrefs.getBoolean(K_HOST, false);
         Dbg.enabled   = DEBUG_ON;
@@ -348,12 +368,20 @@ public class BridgeService extends Service {
             EFF_ACC = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
             EFF_SPD = loc.hasSpeed() ? loc.getSpeed() : -1f;
             mLastOwnFixRtMs = SystemClock.elapsedRealtime();
+            OWN_FIX_RT = mLastOwnFixRtMs;
             mOwnAcc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
+            if (HYBRID_SPD && !MOCK_ACTIVE) {          // гибрид: свои координаты + скорость машины -> в GMS fused
+                try {
+                    Location h = new Location(loc);
+                    if (canSpeedFresh()) { h.setSpeed(mCanSpdMs); }
+                    gmsInject(h);
+                } catch (Throwable ignore) {}
+            }
             if (SRC_ON) { mLastSendMs = SystemClock.elapsedRealtime(); mLastSrcLoc = loc; sendUdp(loc); }
         }
         @Override public void onStatusChanged(String p, int s, Bundle e) {}
-        @Override public void onProviderEnabled(String p) {}
-        @Override public void onProviderDisabled(String p) {}
+        @Override public void onProviderEnabled(String p) { if (LocationManager.GPS_PROVIDER.equals(p)) GPS_PROV_ON = true; }
+        @Override public void onProviderDisabled(String p) { if (LocationManager.GPS_PROVIDER.equals(p)) GPS_PROV_ON = false; }
     };
 
     private final GnssStatus.Callback mGnss = new GnssStatus.Callback() {
@@ -364,6 +392,7 @@ public class BridgeService extends Service {
                 if (st.getCn0DbHz(i) > mx) mx = st.getCn0DbHz(i);
             }
             OWN_VIEW = view; OWN_USED = used; OWN_CN0 = mx;
+            OWN_STATUS_RT = SystemClock.elapsedRealtime();
         }
     };
 
@@ -382,35 +411,78 @@ public class BridgeService extends Service {
 
     // Watchdog: если свой приёмник давно не даёт фикс (тоннель/заснул), перезапускаем
     // подписку на GNSS, чтобы HAL «проснулся» и поток возобновился (пункты 1 и 6).
+    // v3.6: тот же кик теперь срабатывает и когда GnssStatus перестал приходить (HAL завис, на экране
+    // застрявшее «0 из 23»), плюс при каждом кике просим систему подать время и XTRA (без root).
     private final Runnable mGnssWatch = new Runnable() { public void run() {
         try {
+            long now = SystemClock.elapsedRealtime();
+            try { GPS_PROV_ON = mLm.isProviderEnabled(LocationManager.GPS_PROVIDER); } catch (Exception ignore) {}
             if (mGnssOn) {
-                long now = SystemClock.elapsedRealtime();
                 boolean everFixed = mLastOwnFixRtMs != 0;
                 long sinceKick = now - mLastKickRtMs;
-                boolean doKick;
-                if (everFixed) {
-                    doKick = (now - mLastOwnFixRtMs) > FIX_STALE_MS && sinceKick > KICK_GAP_MS;
-                } else {
+                boolean statusDead = OWN_STATUS_RT != 0 && (now - OWN_STATUS_RT) > STATUS_DEAD_MS;
+                String why;
+                if (everFixed && (now - mLastOwnFixRtMs) > FIX_STALE_MS && sinceKick > KICK_GAP_MS) {
+                    why = "нет фикса " + (now - mLastOwnFixRtMs) / 1000 + " с";
+                } else if (statusDead && sinceKick > KICK_GAP_MS) {
+                    why = "GnssStatus молчит " + (now - OWN_STATUS_RT) / 1000 + " с";
+                } else if (!everFixed && sinceKick > COLD_KICK_MS) {
                     // холодный старт: часто дёргать нельзя — сбивает сходимость; редкий кик на случай зависания
-                    doKick = sinceKick > COLD_KICK_MS;
-                }
-                if (doKick
-                        && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                           == PackageManager.PERMISSION_GRANTED) {
-                    try { mLm.removeUpdates(mLoc); } catch (Exception ignore) {}
-                    try { mLm.unregisterGnssStatusCallback(mGnss); } catch (Exception ignore) {}
-                    try {
-                        mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, mLoc, mHt.getLooper());
-                        mLm.registerGnssStatusCallback(mGnss, mH);
-                        GNSS_KICKS++; mLastKickRtMs = now;
-                        Log.i(TAG, "watchdog: перезапуск GNSS (everFixed=" + everFixed + ")");
-                    } catch (Exception e) { Log.w(TAG, "watchdog rereg: " + e); }
+                    why = "нет первого фикса " + sinceKick / 1000 + " с";
+                } else why = null;
+                if (why != null) {
+                    doGnssKick(why, now);
+                } else if (!GPS_PROV_ON && WD_ACTION != null && !WD_ACTION.startsWith("GPS выключен")) {
+                    WD_ACTION = "GPS выключен в настройках локации — перезапуск бесполезен";
                 }
             }
+            if (SRC_ON) sendGnssState(now);
         } catch (Exception ignore) {}
         if (mWatchOn) mH.postDelayed(this, WATCH_MS);
     }};
+
+    /** Перезапуск подписки на GNSS + запрос времени/XTRA. Без root. Вызывается watchdog'ом и кнопкой. */
+    private void doGnssKick(String why, long now) {
+        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) { WD_ACTION = "нет разрешения на геолокацию"; return; }
+        try { mLm.removeUpdates(mLoc); } catch (Exception ignore) {}
+        try { mLm.unregisterGnssStatusCallback(mGnss); } catch (Exception ignore) {}
+        try {
+            mLm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, mLoc, mHt.getLooper());
+            mLm.registerGnssStatusCallback(mGnss, mH);
+            GNSS_KICKS++; mLastKickRtMs = now; WD_KICK_RT = now;
+            WD_ACTION = "перезапуск GNSS: " + why;
+            Log.i(TAG, "watchdog: перезапуск GNSS (" + why + ")");
+        } catch (Exception e) { WD_ACTION = "перезапуск не удался: " + e.getMessage(); Log.w(TAG, "watchdog rereg: " + e); }
+        StringBuilder x = new StringBuilder();
+        for (String cmd : new String[]{"force_time_injection", "force_xtra_injection"}) {
+            try {
+                boolean ok = mLm.sendExtraCommand(LocationManager.GPS_PROVIDER, cmd, null);
+                x.append(cmd.replace("force_", "").replace("_injection", "")).append(ok ? " ок " : " отказ ");
+            } catch (SecurityException e) { x.append(cmd.replace("force_", "").replace("_injection", "")).append(" нет прав "); }
+            catch (Exception e) { x.append(cmd.replace("force_", "").replace("_injection", "")).append(" ошибка "); }
+        }
+        WD_EXTRA = x.toString().trim();
+    }
+
+    /** Кнопка «Перезапустить GNSS» (на этом устройстве). Безопасно: только переподписка и запрос времени. */
+    public static boolean forceGnssNow() {
+        final BridgeService b = INSTANCE;
+        if (b == null || !b.mGnssOn) return false;
+        b.mH.post(new Runnable() { public void run() { b.doGnssKick("вручную (кнопка)", SystemClock.elapsedRealtime()); } });
+        return true;
+    }
+
+    /** ГУ -> бокс: служебный пакет с состоянием GNSS; идёт и без фикса, когда пакеты GB2 не уходят. */
+    private void sendGnssState(long now) {
+        long fixAge = mLastOwnFixRtMs == 0 ? -1 : (now - mLastOwnFixRtMs) / 1000;
+        sendRaw(String.format(Locale.US, "GS1,%d,%d,%d,%d,%d", OWN_USED, OWN_VIEW, fixAge, GNSS_KICKS, GPS_PROV_ON ? 1 : 0));
+    }
+
+    /** Секунд без своего фикса, -1 если фикса ещё не было. */
+    public static long ownFixAgeS() {
+        return OWN_FIX_RT == 0 ? -1 : (SystemClock.elapsedRealtime() - OWN_FIX_RT) / 1000;
+    }
 
     private void stopGnss() {
         if (!mGnssOn) return;
@@ -431,11 +503,15 @@ public class BridgeService extends Service {
         final float  spd = canSpdOk ? (CanBridge.speedKmh / 3.6f) : (loc.hasSpeed() ? loc.getSpeed() : 0f);
         final long   t   = loc.getTime();
         final int    su  = OWN_USED, sv = OWN_VIEW;
+        int seq = mSeqOut++;
+        String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d,%d",
+                lat, lon, acc, alt, brg, spd, t, su, sv, seq, canSpdOk ? 1 : 0);
+        if (sendRaw(msg)) SRC_SENT++;
+    }
+
+    private boolean sendRaw(String msg) {
         final String peer = PEER;
         try {
-            int seq = mSeqOut++;
-            String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d,%d",
-                    lat, lon, acc, alt, brg, spd, t, su, sv, seq, canSpdOk ? 1 : 0);
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
@@ -446,8 +522,8 @@ public class BridgeService extends Service {
                 catch (Exception ignore) {}
             }
             s.close();
-            SRC_SENT++;
-        } catch (Exception e) { Log.w(TAG, "send: " + e); }
+            return true;
+        } catch (Exception e) { Log.w(TAG, "send: " + e); return false; }
     }
 
     // ГУ слушает анонсы бокса, чтобы узнать его адрес
@@ -596,6 +672,14 @@ public class BridgeService extends Service {
 
     private void onPacket(String s) {
         try {
+            if (s.startsWith("GS1,")) {     // служебное состояние GNSS ГУ (v3.6), координат в нём нет
+                String[] g = s.trim().split(",");
+                GU_USED = Integer.parseInt(g[1]); GU_VIEW = Integer.parseInt(g[2]);
+                GU_FIX_AGE_S = Integer.parseInt(g[3]); GU_KICKS = Integer.parseInt(g[4]);
+                GU_PROV_ON = g.length < 6 || "1".equals(g[5]);
+                GU_ST_RT = SystemClock.elapsedRealtime();
+                return;
+            }
             if (!s.startsWith("GB1,") && !s.startsWith("GB2,")) return;
             String[] f = s.split(",");
             Location loc = new Location(LocationManager.GPS_PROVIDER);
@@ -609,6 +693,7 @@ public class BridgeService extends Service {
             RAW_SPD = rawSpd;
             // поле 11: 1 = скорость в пакете от CAN машины (достоверна, в т.ч. ноль на светофоре)
             final boolean spdFromCan = f.length > 11 && "1".equals(f[11].trim());
+            if (spdFromCan) { mCanSpdMs = rawSpd; mCanSpdRtMs = SystemClock.elapsedRealtime(); }
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             CAR_VIEW = (f.length > 9) ? Integer.parseInt(f[9].trim()) : -1;
             loc.setTime(System.currentTimeMillis());
@@ -694,13 +779,16 @@ public class BridgeService extends Service {
         // Жёсткие режимы выбора источника (AUTO ниже — прежняя логика арбитра)
         if ("BOX".equals(SRC_MODE)) {            // только бокс: mock не нужен, всегда свой GPS
             mUpCnt = 0; mDownCnt = 0;
+            setHybrid(false);
             if (MOCK_ACTIVE) { setMock(false); REASON = "режим «Только бокс» -> PASS (свой GPS)"; notifyUpdate(); }
             return;
         }
         if ("CAR".equals(SRC_MODE)) {            // только ГУ: mock всегда, без отката на свой GPS
             mUpCnt = 0; mDownCnt = 0;
+            setHybrid(false);
             if (!MOCK_ACTIVE) {
                 setMock(true);
+                REASON_AT = System.currentTimeMillis();
                 REASON = MOCK_ACTIVE ? "режим «Только ГУ» -> MOCK"
                         : (MOCK_DENIED ? "MOCK ЗАПРЕЩЁН: назначьте приложение mock-провайдером"
                                        : "MOCK не включился: " + MOCK_ERR);
@@ -731,15 +819,25 @@ public class BridgeService extends Service {
 
         if (!MOCK_ACTIVE && preferHU && mUpCnt >= UP_STREAK) {
             setMock(true);
+            REASON_AT = System.currentTimeMillis();
             REASON = MOCK_ACTIVE ? "ГУ лучше -> MOCK"
                     : (MOCK_DENIED ? "MOCK ЗАПРЕЩЁН: назначьте приложение mock-провайдером"
                                    : "MOCK не включился: " + MOCK_ERR);
             notifyUpdate();
         } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= DOWN_STREAK && !MOCK_STICKY) {
             setMock(false);
+            REASON_AT = System.currentTimeMillis();
             REASON = !fresh ? "фид ГУ пропал -> PASS (свой GPS), ждём ГУ"
                     : (!accOk ? "точность ГУ плохая -> PASS"
                     : (!satsOk ? "мало спутников ГУ -> PASS" : "у бокса спутников больше -> PASS"));
+            notifyUpdate();
+        }
+        // Скорость «с машины» (CAN) не должна пропадать при откате координат на бокс: если ГУ слал скорость от CAN
+        // и она свежая, а координаты уже свои (PASS) — подаём в GMS fused фикс бокса со скоростью машины.
+        boolean wantHybrid = !MOCK_ACTIVE && canSpeedFresh();
+        if (wantHybrid != HYBRID_SPD) {
+            setHybrid(wantHybrid);
+            if (wantHybrid) REASON = "координаты бокса, скорость с машины (CAN)";
             notifyUpdate();
         }
     }
@@ -815,7 +913,18 @@ public class BridgeService extends Service {
         return p;
     }
 
+    private boolean canSpeedFresh() {
+        return mCanSpdRtMs > 0 && mCanSpdMs >= 0 && (SystemClock.elapsedRealtime() - mCanSpdRtMs) < STALE_MS;
+    }
+
+    private void setHybrid(boolean on) {
+        if (HYBRID_SPD == on) return;
+        HYBRID_SPD = on;
+        gmsMockMode(on);
+    }
+
     private void setMock(boolean on) {
+        if (HYBRID_SPD) { HYBRID_SPD = false; gmsMockMode(false); }
         if (on == MOCK_ACTIVE && on == mProviderAdded) return;
         if (on) {
             // Подменяем сразу несколько провайдеров: GPS, NETWORK и (Android 12+) fused.
