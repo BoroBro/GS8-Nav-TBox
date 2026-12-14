@@ -310,7 +310,8 @@ public class BridgeService extends Service {
         SRC_MODE    = mPrefs.getString(K_SRC_MODE, "AUTO");
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
-        TtsAnnouncer.channel = mPrefs.getString(K_TTS_CH, "MEDIA");
+        String ch = mPrefs.getString(K_TTS_CH, "GIS");
+        TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         HOST_ON       = DEBUG_ON && mPrefs.getBoolean(K_HOST, false);
         Dbg.enabled   = DEBUG_ON;
