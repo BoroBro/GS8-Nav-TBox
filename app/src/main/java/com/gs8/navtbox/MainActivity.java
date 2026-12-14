@@ -690,6 +690,14 @@ public class MainActivity extends Activity {
                 mPrefs.edit().putInt(BridgeService.K_NEAR_COEF, c).apply(); BridgeService.NEAR_COEF_PCT = c;
                 cs.value.setText(signed(c) + " %");
             }}));
+            final int[] zh = {2, 3, 5, 7, 10};
+            int zi = 2; int curZ = mPrefs.getInt(BridgeService.K_NEAR_ZERO_S, 5);
+            for (int i = 0; i < zh.length; i++) if (zh[i] == curZ) zi = i;
+            ui.row(g, "Сколько держать «0 м» после манёвра", "потом HUD гаснет до нового манёвра",
+                ui.segment(new String[]{"2 с", "3 с", "5 с", "7 с", "10 с"}, zi, new Ui.IntCb() { public void on(int v) {
+                    mPrefs.edit().putInt(BridgeService.K_NEAR_ZERO_S, zh[v]).apply();
+                    BridgeService.NEAR_ZERO_S = zh[v];
+                }}));
             mGuLock.add(g);
             left.addView(g); gap(left);
         }
