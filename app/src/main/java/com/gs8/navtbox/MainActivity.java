@@ -71,7 +71,6 @@ public class MainActivity extends Activity {
     // Отладка
     private LinearLayout mDebugLock, mDebugBody;
     private TextView mStatus, mDebugOffNote;
-    private EditText mCanRaw;
 
     private final Runnable mTick = new Runnable() { public void run() { render(); mUi.postDelayed(this, 1000); } };
 
@@ -895,31 +894,7 @@ public class MainActivity extends Activity {
 
         if (mGu) {
             gap(leftCol);
-            LinearLayout can = ui.group("Опыты с CAN (знаки TSR)");
-            mCanRaw = new EditText(this);
-            mCanRaw.setSingleLine(true); mCanRaw.setText("0");
-            mCanRaw.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-            mCanRaw.setTextColor(ui.tx); mCanRaw.setBackground(ui.shape(ui.bg, 16, 0));
-            mCanRaw.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, ui.d(21));
-            mCanRaw.setGravity(Gravity.CENTER);
-            LinearLayout cr = ui.hbox();
-            cr.setGravity(Gravity.CENTER_VERTICAL);
-            cr.addView(ui.button("−1", false, new Runnable() { public void run() { mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) - 1)); }}), new LinearLayout.LayoutParams(ui.d(76), ui.d(56)));
-            cr.addView(mCanRaw, new LinearLayout.LayoutParams(ui.d(100), ui.d(56)));
-            cr.addView(ui.button("+1", false, new Runnable() { public void run() { mCanRaw.setText(String.valueOf(parseIntOr(mCanRaw.getText().toString(), 0) + 1)); }}), new LinearLayout.LayoutParams(ui.d(76), ui.d(56)));
-            ui.row(can, "Значение raw 0..31", "TSR_SpdLimit", cr);
-            ui.row(can, "Записать TSR_SpdLimit", "Значение выше", ui.button("Отправить", false, new Runnable() { public void run() {
-                if (!CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: ZHCanService не найден"); return; }
-                boolean ok = BridgeService.CAN.setTsrSpeedLimitRaw(MainActivity.this, parseIntOr(mCanRaw.getText().toString(), 0));
-                toast((ok ? "Отправлено: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus); }}));
-            ui.row(can, "Включить TSR (тумблер 531)", null, ui.button("Включить", false, new Runnable() { public void run() {
-                if (!CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: ZHCanService не найден"); return; }
-                boolean ok = BridgeService.CAN.setTsrSwitch(MainActivity.this, 1);
-                toast((ok ? "TSR включён: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus); }}));
-            ui.row(can, "Полный пакет", "TSR + zone + type + unit + значение", ui.button("Отправить", false, new Runnable() { public void run() {
-                if (!CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: ZHCanService не найден"); return; }
-                boolean ok = BridgeService.CAN.setTsrSpeedLimitFull(MainActivity.this, parseIntOr(mCanRaw.getText().toString(), 0), 0, 0, 0);
-                toast((ok ? "Пакет отправлен: " : "Ошибка: ") + BridgeService.CAN.lastTxStatus); }}));
+            LinearLayout can = ui.group("Тест HUD (только дисплей)");
             ui.row(can, "Тест шкалы дистанции HUD", "Следующая пара (unit, значение)", ui.button("Дальше", false, new Runnable() { public void run() {
                 final int[][] t = {{2,1400},{2,2300},{2,2400},{2,3000},{2,6000},{2,12000},{2,23000},
                                    {2,140},{2,230},{2,300},{2,600},{2,1200},{1,100},{1,50}};
