@@ -877,6 +877,15 @@ public class MainActivity extends Activity {
 
         if (!mGu) {
             gap(leftCol);
+            LinearLayout xs = ui.group("Скорость в Yango: опыты");
+            xs.addView(ui.text("Включайте по одному-двум и ездите. Всё выключено по умолчанию, не требует отладки. Журнал переключений: вкладка отладки.", 16, ui.warn, false));
+            xRow(xs, "Терпеливый арбитр", "ГУ считается годным дольше: пакеты до 8 с, точность до 40 м, от 3 спутников, откат после 8 проверок", BridgeService.K_X_PATIENT);
+            xRow(xs, "Держать позицию и скорость при пропуске пакетов", "Достраиваем движение до 6 с вместо 1,2 с (Yango не видит «протухшую» локацию)", BridgeService.K_X_HOLD);
+            xRow(xs, "Откат без снятия mock", "При плохом ГУ mock остаётся: координаты бокса + скорость CAN во все провайдеры, Yango не видит голый GPS бокса", BridgeService.K_X_FULLHYB);
+            xRow(xs, "Подтверждать mock в Google fused", "Раз в 30 с заново включать режим mock в GMS (если Play Services его сбросили)", BridgeService.K_X_GMSPING);
+            xRow(xs, "Network-mock точный и со скоростью", "Как GPS (вместо грубого без скорости); с хуком Yango это мог быть источник «скорости от вышки»", BridgeService.K_X_NETFULL);
+            leftCol.addView(xs);
+            gap(leftCol);
             LinearLayout em = ui.group("Эмуляции и опыты");
             em.addView(ui.text("Не для обычной езды. При выключении отладки всё здесь выключается само.", 16, ui.warn, false));
             ui.row(em, "Тест: сдвиг координат +1 км", "Проверка, что навигатор берёт подмену", needMockApp(),
@@ -1201,8 +1210,14 @@ public class MainActivity extends Activity {
     }
 
     /** Подробный журнал — только в режиме отладки. */
+    private void xRow(LinearLayout parent, String title, String sub, final String key) {
+        ui.row(parent, title, sub, ui.toggle(mPrefs.getBoolean(key, false), new Ui.BoolCb() { public boolean on(boolean v) {
+            mPrefs.edit().putBoolean(key, v).apply(); apply(); return true; }}));
+    }
+
     private String buildLog() {
         StringBuilder sb = new StringBuilder();
+        sb.append("-- ЖУРНАЛ ПЕРЕКЛЮЧЕНИЙ (последние 40) --\n").append(BridgeService.journal()).append('\n');
         boolean src  = mPrefs.getBoolean(BridgeService.K_SRC, false);
         boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
         boolean hasMeter = HudOut.hasMeter(this);

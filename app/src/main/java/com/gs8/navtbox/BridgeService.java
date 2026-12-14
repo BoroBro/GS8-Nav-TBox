@@ -66,6 +66,28 @@ public class BridgeService extends Service {
     public static final String K_SRC_MODE = "src_mode";        // AUTO / CAR (только ГУ) / BOX (только бокс)
     public static final String K_NEAR_ON  = "near_on";         // ближний режим: считать дистанцию до манёвра самим
     public static final String K_NEAR_THR = "near_thr_m";      // порог входа в ближний режим, м
+    // Опыты со скоростью в Yango (по умолчанию выключены, включаются в настройках бокса)
+    public static final String K_X_PATIENT = "x_patient", K_X_HOLD = "x_hold", K_X_FULLHYB = "x_fullhyb",
+                               K_X_GMSPING = "x_gmsping", K_X_NETFULL = "x_netfull";
+    public static volatile boolean X_PATIENT = false, X_HOLD = false, X_FULLHYB = false, X_GMSPING = false, X_NETFULL = false;
+    private volatile boolean mBoxFeed = false;      // FULLHYB: ГУ плох, mock остаётся, подаём координаты бокса + скорость CAN
+    private long mGmsPingRt = 0;
+    private static final java.util.ArrayDeque<String> JOURNAL = new java.util.ArrayDeque<>();
+    static synchronized void jr(String msg) {
+        JOURNAL.addLast(new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date()) + " " + msg);
+        while (JOURNAL.size() > 40) JOURNAL.removeFirst();
+    }
+    public static synchronized String journal() {
+        StringBuilder b = new StringBuilder();
+        for (String l : JOURNAL) b.append(l).append('\n');
+        return b.length() == 0 ? "(пусто)\n" : b.toString();
+    }
+    private long staleMs()   { return X_PATIENT ? 8000L : STALE_MS; }
+    private float accMax()   { return X_PATIENT ? 40f : ACC_MAX; }
+    private int minSats()    { return X_PATIENT ? 3 : MIN_SATS; }
+    private int downStreak() { return X_PATIENT ? 8 : DOWN_STREAK; }
+    private long extraMaxMs(){ return X_HOLD ? 6000L : EXTRA_MAX_MS; }
+
     public static final String K_MOCK_STICKY = "mock_sticky";  // не снимать mock при потере/ухудшении фида ГУ
     public static final String K_DEBUG = "debug_on";           // режим отладки (логи, кадры, диаг-канал); по умолчанию выкл
     public static final String K_DEBUG_UNTIL = "debug_until";  // wall-clock мс автоотключения отладки (0 = до ручного выключения)
@@ -326,6 +348,9 @@ public class BridgeService extends Service {
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
         SRC_MODE    = mPrefs.getString(K_SRC_MODE, "AUTO");
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
+        X_PATIENT = mPrefs.getBoolean(K_X_PATIENT, false); X_HOLD = mPrefs.getBoolean(K_X_HOLD, false);
+        X_FULLHYB = mPrefs.getBoolean(K_X_FULLHYB, false); X_GMSPING = mPrefs.getBoolean(K_X_GMSPING, false);
+        X_NETFULL = mPrefs.getBoolean(K_X_NETFULL, false);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
@@ -370,6 +395,13 @@ public class BridgeService extends Service {
             mLastOwnFixRtMs = SystemClock.elapsedRealtime();
             OWN_FIX_RT = mLastOwnFixRtMs;
             mOwnAcc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
+            if (mBoxFeed && MOCK_ACTIVE && mProviderAdded) {   // FULLHYB: свой фикс бокса + скорость машины -> во все mock-провайдеры
+                try {
+                    Location h = new Location(loc);
+                    if (canSpeedFresh()) h.setSpeed(mCanSpdMs);
+                    injectAll(h);
+                } catch (Throwable ignore) {}
+            }
             if (HYBRID_SPD && !MOCK_ACTIVE) {          // гибрид: свои координаты + скорость машины -> в GMS fused
                 try {
                     Location h = new Location(loc);
@@ -763,7 +795,7 @@ public class BridgeService extends Service {
             mCarLocRtMs = SystemClock.elapsedRealtime();
             LAST_PKT_MS = mCarLocRtMs;
             SINK_RECV++;
-            if (MOCK_ACTIVE && mProviderAdded) injectAll(loc);
+            if (MOCK_ACTIVE && mProviderAdded && !mBoxFeed) injectAll(loc);
         } catch (Exception e) { Log.w(TAG, "parse: " + e); }
     }
 
@@ -796,9 +828,9 @@ public class BridgeService extends Service {
             }
             return;
         }
-        boolean fresh  = age < STALE_MS;
-        boolean accOk  = CAR_ACC > 0 && CAR_ACC <= ACC_MAX;
-        boolean satsOk = (CAR_SATS < 0) || (CAR_SATS >= MIN_SATS);
+        boolean fresh  = age < staleMs();
+        boolean accOk  = CAR_ACC > 0 && CAR_ACC <= accMax();
+        boolean satsOk = (CAR_SATS < 0) || (CAR_SATS >= minSats());
         boolean healthy = fresh && accOk && satsOk;   // фид ГУ пригоден в принципе
 
         // кого предпочесть. HU: как раньше. BEST: если у бокса ощутимо больше спутников
@@ -806,7 +838,7 @@ public class BridgeService extends Service {
         boolean preferHU;
         if ("BEST".equals(ARB_MODE)) {
             long ownAge = (mLastOwnFixRtMs == 0) ? Long.MAX_VALUE : (now - mLastOwnFixRtMs);
-            boolean ownFresh = ownAge < STALE_MS;
+            boolean ownFresh = ownAge < staleMs();
             int huSats  = CAR_SATS < 0 ? 0 : CAR_SATS;
             int boxSats = OWN_USED;
             boolean boxBetter = ownFresh && (boxSats > huSats + SAT_MARGIN);
@@ -823,15 +855,25 @@ public class BridgeService extends Service {
             REASON = MOCK_ACTIVE ? "ГУ лучше -> MOCK"
                     : (MOCK_DENIED ? "MOCK ЗАПРЕЩЁН: назначьте приложение mock-провайдером"
                                    : "MOCK не включился: " + MOCK_ERR);
+            jr(REASON);
             notifyUpdate();
-        } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= DOWN_STREAK && !MOCK_STICKY) {
+        } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= downStreak() && !MOCK_STICKY && !X_FULLHYB) {
             setMock(false);
             REASON_AT = System.currentTimeMillis();
             REASON = !fresh ? "фид ГУ пропал -> PASS (свой GPS), ждём ГУ"
                     : (!accOk ? "точность ГУ плохая -> PASS"
                     : (!satsOk ? "мало спутников ГУ -> PASS" : "у бокса спутников больше -> PASS"));
+            jr(REASON);
             notifyUpdate();
         }
+        // Опыт FULLHYB: при плохом ГУ mock не снимаем, подаём координаты бокса + скорость CAN во все mock-провайдеры
+        if (X_FULLHYB && MOCK_ACTIVE) {
+            if (!preferHU && mDownCnt >= downStreak()) {
+                if (!mBoxFeed) { mBoxFeed = true; REASON = "ГУ плох -> mock остаётся, координаты бокса + скорость CAN"; jr(REASON); notifyUpdate(); }
+            } else if (preferHU && mBoxFeed) { mBoxFeed = false; jr("ГУ снова годен -> координаты ГУ"); }
+        } else if (mBoxFeed) mBoxFeed = false;
+        // Опыт GMSPING: раз в 30 с подтверждать режим mock в Google fused (на случай, если Play Services его сбросили)
+        if (X_GMSPING && (MOCK_ACTIVE || HYBRID_SPD) && now - mGmsPingRt > 30000) { mGmsPingRt = now; gmsMockMode(true); }
         // Скорость «с машины» (CAN) не должна пропадать при откате координат на бокс: если ГУ слал скорость от CAN
         // и она свежая, а координаты уже свои (PASS) — подаём в GMS fused фикс бокса со скоростью машины.
         boolean wantHybrid = !MOCK_ACTIVE && canSpeedFresh();
@@ -857,9 +899,10 @@ public class BridgeService extends Service {
     private final Runnable mExtrap = new Runnable() { public void run() {
         if (!mSinkRun) return;
         try {
-            if (SMOOTH && MOCK_ACTIVE && mProviderAdded && mCarLoc != null) {
+            if (SMOOTH && MOCK_ACTIVE && mProviderAdded && mCarLoc != null
+                    && !(mBoxFeed && (SystemClock.elapsedRealtime() - mLastOwnFixRtMs) < 3000)) {
                 long dt = SystemClock.elapsedRealtime() - mCarLocRtMs;
-                if (dt > 0 && dt <= EXTRA_MAX_MS) {
+                if (dt > 0 && dt <= extraMaxMs()) {
                     injectAll(predict(mCarLoc, dt / 1000.0));
                     INJECTED++;
                 }
@@ -914,7 +957,7 @@ public class BridgeService extends Service {
     }
 
     private boolean canSpeedFresh() {
-        return mCanSpdRtMs > 0 && mCanSpdMs >= 0 && (SystemClock.elapsedRealtime() - mCanSpdRtMs) < STALE_MS;
+        return mCanSpdRtMs > 0 && mCanSpdMs >= 0 && (SystemClock.elapsedRealtime() - mCanSpdRtMs) < staleMs();
     }
 
     private void setHybrid(boolean on) {
@@ -924,7 +967,7 @@ public class BridgeService extends Service {
     }
 
     private void setMock(boolean on) {
-        if (HYBRID_SPD) { HYBRID_SPD = false; gmsMockMode(false); }
+        if (HYBRID_SPD) { HYBRID_SPD = false; if (!on) gmsMockMode(false); }   // при включении mock режим GMS не мигаем (он включится ниже)
         if (on == MOCK_ACTIVE && on == mProviderAdded) return;
         if (on) {
             // Подменяем сразу несколько провайдеров: GPS, NETWORK и (Android 12+) fused.
@@ -957,6 +1000,7 @@ public class BridgeService extends Service {
             if (MOCK_ACTIVE && mCarLoc != null) injectAll(mCarLoc);
         } else {
             gmsMockMode(false);
+            mBoxFeed = false;
             MOCK_ACTIVE = false;
             for (String prov : mAddedProv) {
                 try { mLm.setTestProviderEnabled(prov, false); } catch (Exception ignore) {}
@@ -1000,7 +1044,7 @@ public class BridgeService extends Service {
         c.setLatitude(b.getLatitude());
         c.setLongitude(b.getLongitude());
         if (b.hasAltitude()) c.setAltitude(b.getAltitude());
-        boolean coarse = LocationManager.NETWORK_PROVIDER.equals(prov);   // network ведёт себя как настоящие вышки
+        boolean coarse = !X_NETFULL && LocationManager.NETWORK_PROVIDER.equals(prov);   // network ведёт себя как настоящие вышки
         // Настоящий network-фикс (вышки/Wi-Fi) не несёт скорости и курса и грубый (десятки-сотни метров).
         // Если отдавать в network такой же точный фикс со скоростью, Yango начинает считать его «скоростью
         // от вышек» и после первых секунд бросает GPS-скорость. Поэтому network делаем грубым и без скорости.
