@@ -119,6 +119,9 @@ public class BridgeService extends Service {
     public static volatile int     SINK_REBINDS = 0;  // пересозданий приёмника (самолечение)
     public static volatile int     CAR_SATS = -1, CAR_VIEW = -1, OWN_VIEW = 0, OWN_USED = 0;
     public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
+    public static volatile boolean HYBRID_SPD = false; // AUTO: ГУ потерял GPS, координаты свои (бокс), скорость остаётся с CAN машины
+    private volatile long  mCanSpdRtMs = 0;            // когда последний раз пришла скорость от CAN (флаг пакета GB2)
+    private volatile float mCanSpdMs = -1f;
     public static volatile float   CAR_SPD = -1f;   // скорость из пакета ГУ, м/с
     public static volatile float   RAW_SPD = -1f;   // сырая скорость из пакета ГУ (до модели), м/с
     public static volatile double  CAR_LAT = 0, CAR_LON = 0;
@@ -351,6 +354,13 @@ public class BridgeService extends Service {
             EFF_SPD = loc.hasSpeed() ? loc.getSpeed() : -1f;
             mLastOwnFixRtMs = SystemClock.elapsedRealtime();
             mOwnAcc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
+            if (HYBRID_SPD && !MOCK_ACTIVE) {          // гибрид: свои координаты + скорость машины -> в GMS fused
+                try {
+                    Location h = new Location(loc);
+                    if (canSpeedFresh()) { h.setSpeed(mCanSpdMs); }
+                    gmsInject(h);
+                } catch (Throwable ignore) {}
+            }
             if (SRC_ON) { mLastSendMs = SystemClock.elapsedRealtime(); mLastSrcLoc = loc; sendUdp(loc); }
         }
         @Override public void onStatusChanged(String p, int s, Bundle e) {}
@@ -611,6 +621,7 @@ public class BridgeService extends Service {
             RAW_SPD = rawSpd;
             // поле 11: 1 = скорость в пакете от CAN машины (достоверна, в т.ч. ноль на светофоре)
             final boolean spdFromCan = f.length > 11 && "1".equals(f[11].trim());
+            if (spdFromCan) { mCanSpdMs = rawSpd; mCanSpdRtMs = SystemClock.elapsedRealtime(); }
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             CAR_VIEW = (f.length > 9) ? Integer.parseInt(f[9].trim()) : -1;
             loc.setTime(System.currentTimeMillis());
@@ -696,11 +707,13 @@ public class BridgeService extends Service {
         // Жёсткие режимы выбора источника (AUTO ниже — прежняя логика арбитра)
         if ("BOX".equals(SRC_MODE)) {            // только бокс: mock не нужен, всегда свой GPS
             mUpCnt = 0; mDownCnt = 0;
+            setHybrid(false);
             if (MOCK_ACTIVE) { setMock(false); REASON = "режим «Только бокс» -> PASS (свой GPS)"; notifyUpdate(); }
             return;
         }
         if ("CAR".equals(SRC_MODE)) {            // только ГУ: mock всегда, без отката на свой GPS
             mUpCnt = 0; mDownCnt = 0;
+            setHybrid(false);
             if (!MOCK_ACTIVE) {
                 setMock(true);
                 REASON = MOCK_ACTIVE ? "режим «Только ГУ» -> MOCK"
@@ -742,6 +755,14 @@ public class BridgeService extends Service {
             REASON = !fresh ? "фид ГУ пропал -> PASS (свой GPS), ждём ГУ"
                     : (!accOk ? "точность ГУ плохая -> PASS"
                     : (!satsOk ? "мало спутников ГУ -> PASS" : "у бокса спутников больше -> PASS"));
+            notifyUpdate();
+        }
+        // Скорость «с машины» (CAN) не должна пропадать при откате координат на бокс: если ГУ слал скорость от CAN
+        // и она свежая, а координаты уже свои (PASS) — подаём в GMS fused фикс бокса со скоростью машины.
+        boolean wantHybrid = !MOCK_ACTIVE && canSpeedFresh();
+        if (wantHybrid != HYBRID_SPD) {
+            setHybrid(wantHybrid);
+            if (wantHybrid) REASON = "координаты бокса, скорость с машины (CAN)";
             notifyUpdate();
         }
     }
@@ -817,7 +838,18 @@ public class BridgeService extends Service {
         return p;
     }
 
+    private boolean canSpeedFresh() {
+        return mCanSpdRtMs > 0 && mCanSpdMs >= 0 && (SystemClock.elapsedRealtime() - mCanSpdRtMs) < STALE_MS;
+    }
+
+    private void setHybrid(boolean on) {
+        if (HYBRID_SPD == on) return;
+        HYBRID_SPD = on;
+        gmsMockMode(on);
+    }
+
     private void setMock(boolean on) {
+        if (HYBRID_SPD) { HYBRID_SPD = false; gmsMockMode(false); }
         if (on == MOCK_ACTIVE && on == mProviderAdded) return;
         if (on) {
             // Подменяем сразу несколько провайдеров: GPS, NETWORK и (Android 12+) fused.
