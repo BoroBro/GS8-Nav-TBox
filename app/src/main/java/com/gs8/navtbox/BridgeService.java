@@ -100,6 +100,7 @@ public class BridgeService extends Service {
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
     public static final String K_TTS_CH  = "tts_channel";      // канал озвучки: MEDIA / NAV / ACC
+    public static final String K_NEAR_ZERO_S = "near_zero_hold_s"; // сколько держать «0 м» после манёвра, сек
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
@@ -179,6 +180,7 @@ public class BridgeService extends Service {
     public static volatile boolean MOCK_STICKY = false; // по умолчанию mock снимается при потере фида ГУ -> откат на GPS бокса (Google fused теперь тоже получает mock, прежняя причина «держать» не актуальна)
     public static volatile boolean HUD_OUT = false;    // рисуем манёвры на HUD (сторона ГУ)
     public static volatile boolean TTS_ON = false;     // озвучивать манёвры (сторона ГУ)
+    public static volatile int     NEAR_ZERO_S = 5;    // держать «0 м» после манёвра столько секунд, затем HUD гасим до нового манёвра
     public static volatile int     FINISH_HOLD_S = 7;  // держать «финиш» на HUD столько секунд
     public static volatile boolean HOST_ON = false;   // хост Yango (Car App) на боксе
     public static volatile int     BNAV_TX = 0, BNAV_RX_CNT = 0;   // счётчики манёвров моста
@@ -355,6 +357,7 @@ public class BridgeService extends Service {
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
+        NEAR_ZERO_S = Math.max(1, Math.min(15, mPrefs.getInt(K_NEAR_ZERO_S, 5)));
         HOST_ON       = DEBUG_ON && mPrefs.getBoolean(K_HOST, false);
         Dbg.enabled   = DEBUG_ON;
         SCAP_ON       = DEBUG_ON && mPrefs.getBoolean(K_SCAP, false);
@@ -1184,6 +1187,11 @@ public class BridgeService extends Service {
     private int     mNearPrevSrc = -1;           // прошлое значение Yango (для определения нового манёвра и «пересечения» 200 м)
     private int     mNearLastSrc = -1;           // Yango в ближнем режиме: рост = новый манёвр
     public static volatile String NEAR_DBG = "—";   // для экрана статуса
+    private long    mZeroSince = 0;              // с какого момента наша оценка дошла до нуля (0 — не в нуле)
+    private boolean mDone = false;               // манёвр пройден, ноль выдержан, HUD погашен до НОВОГО манёвра
+    private int     mDoneSrc = -1, mDoneTbt = 0; // что показывал Yango в момент гашения (устаревшее значение не должно включать режим снова)
+    private long    mDoneDiffSince = 0;
+    private static final int HUD_BLANK = -2;     // hudDistance: гасить HUD
 
     /** Скорость машины, м/с: CAN ГУ (свежая) или скорость из пакета бокса; <0 — нет данных. */
     private float nearSpeedMs() {
@@ -1202,9 +1210,18 @@ public class BridgeService extends Service {
         final int NEAR_ENTER_M = NEAR_THR_M;
         final int NEAR_EXIT_M  = NEAR_THR_M + 60;
         if (srcD < 0 || !NEAR_ON) {   // нет дистанции или механизм выключен: отдаём как пришло из Yango
-            mNear = false; mNearPrevSrc = -1; mNearLastSrc = -1; mNearDiffSince = 0;
+            mNear = false; mNearPrevSrc = -1; mNearLastSrc = -1; mNearDiffSince = 0; mZeroSince = 0; mDone = false;
             if (!NEAR_ON) NEAR_DBG = "выключен (дистанция Yango как есть)";
             return srcD;
+        }
+        if (mDone) {   // манёвр пройден и ноль выдержан: ждём НОВЫЙ манёвр, устаревший остаток Yango игнорируем
+            if (tbt > 0 && mDoneTbt > 0 && tbt != mDoneTbt) { if (mDoneDiffSince == 0) mDoneDiffSince = now; }
+            else mDoneDiffSince = 0;
+            boolean fresh = srcD > mDoneSrc + 5 || srcD > NEAR_EXIT_M
+                    || (mDoneDiffSince != 0 && now - mDoneDiffSince > 1500);
+            if (!fresh) { NEAR_DBG = "погашено после манёвра (ждём новый) src=" + srcD; mNearPrevSrc = srcD; return HUD_BLANK; }
+            mDone = false; mDoneDiffSince = 0; mNearPrevSrc = -1;
+            Log.i(TAG, "near: новый манёвр после гашения src=" + srcD + " tbt=" + tbt);
         }
         if (mNear) {
             float dt = (now - mNearLastMs) / 1000f; mNearLastMs = now;
@@ -1214,13 +1231,27 @@ public class BridgeService extends Service {
             if (tbt > 0 && mNearTbt > 0 && tbt != mNearTbt) { if (mNearDiffSince == 0) mNearDiffSince = now; }
             else mNearDiffSince = 0;
             // у Yango в рамках одного манёвра дистанция только убывает: рост >30 м = уже новый манёвр (даже с той же иконкой и <200 м)
-            boolean grew = mNearLastSrc >= 0 && srcD > mNearLastSrc + 30;
+            // чем ближе мы к нулю, тем меньший рост считаем новым манёвром: после нуля Yango уже не убывает, и «10/20/50 м» — это следующий манёвр
+            boolean zero = mNearEst <= 0.5f;
+            int growThr = zero ? 5 : (mNearEst < 30f ? 12 : 30);
+            boolean grew = mNearLastSrc >= 0 && srcD > mNearLastSrc + growThr;
             mNearLastSrc = srcD;
             boolean newManeuver = (mNearDiffSince != 0 && now - mNearDiffSince > 1500) || srcD > NEAR_EXIT_M || grew;
-            if (newManeuver) { mNear = false; mNearDiffSince = 0; mNearPrevSrc = -1; Log.i(TAG, "near: выход (новый манёвр) src=" + srcD + " tbt=" + tbt); }
+            if (newManeuver) { mNear = false; mNearDiffSince = 0; mNearPrevSrc = -1; mZeroSince = 0; Log.i(TAG, "near: выход (новый манёвр) src=" + srcD + " tbt=" + tbt); }
+            else if (zero) {
+                if (mZeroSince == 0) mZeroSince = now;
+                // ноль выдержан, нового манёвра нет: гасим HUD (финиш держит свой «замок», его не трогаем)
+                int curTbt = tbt > 0 ? tbt : mNearTbt;
+                if (now - mZeroSince >= NEAR_ZERO_S * 1000L && curTbt != NavParsers.TBT_DESTINATION) {
+                    mNear = false; mZeroSince = 0; mDone = true; mDoneSrc = srcD; mDoneTbt = curTbt; mDoneDiffSince = 0;
+                    Log.i(TAG, "near: ноль выдержан " + NEAR_ZERO_S + " с, гасим HUD src=" + srcD + " tbt=" + curTbt);
+                    NEAR_DBG = "погашено после манёвра (ждём новый) src=" + srcD; mNearPrevSrc = srcD;
+                    return HUD_BLANK;
+                }
+            } else mZeroSince = 0;
         }
         if (!mNear && srcD <= NEAR_ENTER_M) {
-            mNear = true; mNearTbt = tbt; mNearLastMs = now; mNearDiffSince = 0;
+            mNear = true; mNearTbt = tbt; mNearLastMs = now; mNearDiffSince = 0; mZeroSince = 0;
             mNearLastSrc = srcD;
             // поправку применяем только если дистанцию вели сверху через 200 м; новый манёвр, уже показанный <=200 м, берём как есть
             boolean crossed = mNearPrevSrc > NEAR_ENTER_M;
@@ -1260,6 +1291,10 @@ public class BridgeService extends Service {
                 long age = (BNAV_MS == 0) ? Long.MAX_VALUE : (now - BNAV_MS);
                 if (age < 4000) {
                     int d = hudDistance(BNAV_DIST, BNAV_TBT, now);
+                    if (d == HUD_BLANK) {   // манёвр пройден: пустой экран до нового манёвра
+                        mHudOut.clear();
+                        mLastTbt = 0; mLastDist = -1; mLastDest = -1; mFinishLatchUntil = 0;
+                    } else {
                     int dest = BNAV_DEST;
                     mHudOut.showManeuver(BNAV_TBT, d, dest);
                     mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
@@ -1270,6 +1305,7 @@ public class BridgeService extends Service {
                     if (BNAV_TBT == NavParsers.TBT_DESTINATION)
                         mFinishLatchUntil = now + FINISH_HOLD_S * 1000L;
                     if (TTS_ON && mTts != null) mTts.announce(BNAV_TBT, d);
+                    }
                 } else {
                     boolean arrived = (mLastTbt == NavParsers.TBT_DESTINATION);
                     if (arrived && mFinishLatchUntil == 0)
@@ -1278,7 +1314,7 @@ public class BridgeService extends Service {
                         mHudOut.showManeuver(NavParsers.TBT_DESTINATION, 0, mLastDest);
                         if (TTS_ON && mTts != null) mTts.announce(NavParsers.TBT_DESTINATION, 0);
                     } else {
-                        mHudOut.clear(); mNear = false;
+                        mHudOut.clear(); mNear = false; mDone = false; mZeroSince = 0;
                         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
                     }
                 }
