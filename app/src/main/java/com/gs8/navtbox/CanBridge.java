@@ -51,6 +51,17 @@ public class CanBridge {
 
     // VehicleSpeedConsta
     private static final int HEAD_VEHICLE_SPEED = 608;
+    // ICM_3_B: ICM_VehInsSpd = бит 0, длина 8 (км/ч), мгновенная скорость приборки (IcmInfo.parserCanInfo3B)
+    private static final int HEAD_ICM_3_B = 850;
+
+    /** Скорость приборки из кадра 850 (-1 = нет данных). Только чтение, нужна для калибровки пути. */
+    public static volatile int  icmKmh = -1;
+    public static volatile long icmMs = 0;
+    private static volatile float rawSpeedKmh = -1f;   // последняя скорость 608 без поправок
+    private static volatile long  rawSpeedMs = 0;
+    private static java.io.Writer pairLog;
+    private static long pairLogFlushMs = 0;
+    private static java.io.File pairFile;
 
     public static volatile boolean available = false;     // CanProxy поднялся
     public static volatile String  status = "не инициализирован";
@@ -122,6 +133,10 @@ public class CanBridge {
         if (!init(ctx)) return false;
         if (listening) return true;
         try {
+            java.io.File dir = ctx.getApplicationContext().getExternalFilesDir(null);
+            if (dir != null) pairFile = new java.io.File(dir, "speedpairs.csv");
+        } catch (Throwable ignore) {}
+        try {
             Object proxy = Proxy.newProxyInstance(mClassLoader, new Class<?>[]{mListenerIface},
                     new InvocationHandler() {
                         @Override public Object invoke(Object p, Method m, Object[] args) {
@@ -165,11 +180,44 @@ public class CanBridge {
                     int raw = getIntByBit(bytes, 40, 13);
                     speedKmh = raw * 0.05625f;
                     speedMs = SystemClock.elapsedRealtime();
+                    rawSpeedKmh = speedKmh;
+                    rawSpeedMs = speedMs;
                     rxSpeedFrames++;
                 }
             }
+            else if (head == HEAD_ICM_3_B) {
+                int v = getIntByBit(bytes, 0, 8);
+                long now = SystemClock.elapsedRealtime();
+                icmKmh = v;
+                icmMs = now;
+                logPair(now, v);
+            }
         } catch (Throwable t) {
             status = "ошибка парсинга кадра: " + t;
+        }
+    }
+
+    /**
+     * Пассивный лог пар «скорость CAN 608 -> показание приборки 850» для подбора поправки.
+     * Файл: Android/data/пакет/files/speedpairs.csv (adb pull). Пишем только при движении,
+     * при размере больше 4 МБ файл начинается заново. В шину ничего не пишется.
+     */
+    private static synchronized void logPair(long now, int icm) {
+        try {
+            if (rawSpeedKmh < 0 || now - rawSpeedMs > 500) return;   // нет свежей 608
+            if (icm == 0 && rawSpeedKmh < 0.5f) return;                // стоим
+            if (pairLog == null) {
+                if (pairFile == null) return;
+                boolean fresh = !pairFile.exists() || pairFile.length() > 4L * 1024 * 1024;
+                pairLog = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                        new java.io.FileOutputStream(pairFile, !fresh), "UTF-8"));
+                if (fresh) pairLog.write("wall_ms,can608_kmh,icm850_kmh\n");
+            }
+            pairLog.write(System.currentTimeMillis() + "," + String.format(java.util.Locale.US, "%.2f", rawSpeedKmh)
+                    + "," + icm + "\n");
+            if (now - pairLogFlushMs > 5000) { pairLog.flush(); pairLogFlushMs = now; }
+        } catch (Throwable t) {
+            pairLog = null;
         }
     }
 
