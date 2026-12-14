@@ -76,7 +76,7 @@ public class CanBridge {
     public static volatile String lastTxStatus = "";
 
     private Object mProxy;
-    private Method mSetCanData, mRegist, mUnregist;
+    private Method mRegist, mUnregist;
     private Class<?> mListenerIface;
     private ClassLoader mClassLoader;
     private Object mListenerObj;
@@ -110,7 +110,6 @@ public class CanBridge {
                     CanBridge.class.getClassLoader());
             Class<?> cp = dcl.loadClass(CLS_CANPROXY);
             mProxy = cp.getConstructor().newInstance();
-            mSetCanData = cp.getMethod("setCanData", int.class, int.class, int.class, int.class);
             mListenerIface = dcl.loadClass(CLS_LISTENER);
             mRegist = cp.getMethod("registCanInfoChangedListener", mListenerIface);
             mUnregist = cp.getMethod("unregistCanInfoChangeListener", mListenerIface);
@@ -221,68 +220,8 @@ public class CanBridge {
         }
     }
 
-    /** Запись произвольного CAN-значения через setCanData(moduleID, index, length, what). */
-    public synchronized boolean setRaw(Context ctx, int moduleID, int index, int length, int value) {
-        if (!init(ctx)) return false;
-        try {
-            Object res = mSetCanData.invoke(mProxy, moduleID, index, length, value);
-            txCount++;
-            boolean ok = (res instanceof Boolean) && (Boolean) res;
-            lastTxStatus = "setCanData(" + moduleID + "," + index + "," + length + "," + value + ") -> " + res;
-            Dbg.log(TAG, lastTxStatus);
-            return ok;
-        } catch (Throwable t) {
-            Throwable c = t.getCause() != null ? t.getCause() : t;
-            lastTxStatus = "ошибка setCanData: " + c;
-            Dbg.log(TAG, lastTxStatus);
-            return false;
-        }
-    }
-
-    /**
-     * Диагностика Task #17/#20: записать «сырое» значение в слот TSR_SpdLimit (module=5/Ifc,
-     * index=10 -> cmd 510). Длина поля по IfcInfo — 5 бит; передаём как есть, таблица
-     * raw->км/ч на кластере/HUD НЕ подтверждена — смотреть глазами на ГУ при переборе 0..31.
-     */
-    public boolean setTsrSpeedLimitRaw(Context ctx, int rawValue) {
-        return setRaw(ctx, MODULE_IFC, INDEX_IFC_SPEED_LIMIT, 5, rawValue);
-    }
-
-    /** cmd 531 — мастер-тумблер функции TSR (распознавание знаков). 0=выкл, 1=вкл (Acu2ABImp.validArea 0..3). */
-    public boolean setTsrSwitch(Context ctx, int onOff) {
-        return setRaw(ctx, MODULE_IFC, INDEX_TSR_SWITCH_REQ, 2, onOff);
-    }
-
-    /** cmd 511 — тип значения лимита (круглый/прямоуг. знак и т.п., Acu2ABImp.validArea 0..3). */
-    public boolean setTsrSpeedLimitValueType(Context ctx, int type) {
-        return setRaw(ctx, MODULE_IFC, INDEX_IFC_SPEED_LIMIT_TYPE, 2, type);
-    }
-
-    /** cmd 512 — единицы измерения лимита (0=км/ч, 1=mph предположительно, Acu2ABImp.validArea 0..3). */
-    public boolean setTsrSpeedLimitUnit(Context ctx, int unit) {
-        return setRaw(ctx, MODULE_IFC, INDEX_IFC_SPEED_LIMIT_UNIT, 2, unit);
-    }
-
-    /** cmd 513 — код региона/зоны знака (Acu2ABImp.validArea 0..3). */
-    public boolean setTsrZoneCode(Context ctx, int zone) {
-        return setRaw(ctx, MODULE_IFC, INDEX_IFC_ZONE_CODE, 3, zone);
-    }
-
-    /**
-     * Полный пакет для диагностики Task #20: включаем TSR, задаём тип/единицы/зону и сам лимит —
-     * одним вызовом, в правильном порядке (сначала контекст, потом значение), чтобы не зависеть
-     * от того, какие именно поля реально требуются кластеру для отрисовки знака.
-     * zoneCode/valueType/unit подобраны как «обычные» значения (0) — требуют проверки на ГУ.
-     */
-    public boolean setTsrSpeedLimitFull(Context ctx, int rawValue, int valueType, int unit, int zoneCode) {
-        boolean ok = true;
-        ok &= setTsrSwitch(ctx, 1);
-        ok &= setTsrZoneCode(ctx, zoneCode);
-        ok &= setTsrSpeedLimitValueType(ctx, valueType);
-        ok &= setTsrSpeedLimitUnit(ctx, unit);
-        ok &= setTsrSpeedLimitRaw(ctx, rawValue);
-        return ok;
-    }
+    // Запись в CAN (setCanData) из NavTBox удалена намеренно: единственный опыт (TSR) выключал TSR камеры
+    // и мог менять соседние настройки ADAS. Здесь только чтение скорости.
 
     // ------------------------------------------------------------------ DataUtils (порт один в один)
 
