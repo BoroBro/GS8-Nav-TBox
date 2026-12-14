@@ -81,6 +81,9 @@ public class BridgeService extends Service {
     public static final String K_NEAR_ZERO_S = "near_zero_hold_s"; // сколько держать «0 м» после манёвра, сек
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
+    public static final String K_EXP_ST2  = "exp_navst2";      // опыт приборки A: статус навигации 2, затем 3 (ГУ)
+    public static final String K_EXP_ROAD = "exp_road";        // опыт приборки B: названия дорог (ГУ)
+    public static final String K_EXP_ETA  = "exp_eta";         // опыт приборки C: время до цели (ГУ)
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
     public static final String K_SCREEN  = "screen_cv_on";     // манёвры по скриншоту (CV), бокс
     public static final String K_SPEED_SOURCE = "speed_source"; // GPS / AUTO_CAN — источник скорости (ГУ)
@@ -315,7 +318,8 @@ public class BridgeService extends Service {
         autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
         DEBUG_ON      = mPrefs.getBoolean(K_DEBUG, false);
         // все эмуляции и экспериментальное работают только при включённой отладке; иначе принудительно выключены
-        if (!DEBUG_ON) mPrefs.edit().putBoolean(K_OFFSET, false).putBoolean(K_HOST, false).putBoolean(K_SCAP, false).apply();
+        if (!DEBUG_ON) mPrefs.edit().putBoolean(K_OFFSET, false).putBoolean(K_HOST, false).putBoolean(K_SCAP, false)
+            .putBoolean(K_EXP_ST2, false).putBoolean(K_EXP_ROAD, false).putBoolean(K_EXP_ETA, false).apply();
         TEST_OFFSET = DEBUG_ON && mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
@@ -336,6 +340,9 @@ public class BridgeService extends Service {
         HOST_ON       = DEBUG_ON && mPrefs.getBoolean(K_HOST, false);
         Dbg.enabled   = DEBUG_ON;
         SCAP_ON       = DEBUG_ON && mPrefs.getBoolean(K_SCAP, false);
+        HudOut.EXP_STATUS2 = DEBUG_ON && mPrefs.getBoolean(K_EXP_ST2, false);
+        HudOut.EXP_ROAD    = DEBUG_ON && mPrefs.getBoolean(K_EXP_ROAD, false);
+        HudOut.EXP_ETA     = DEBUG_ON && mPrefs.getBoolean(K_EXP_ETA, false);
         SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
         SPEED_SOURCE  = mPrefs.getString(K_SPEED_SOURCE, "GPS");
     }
@@ -1336,7 +1343,9 @@ public class BridgeService extends Service {
     /** Выключить отладку и все эмуляции/эксперименты (тест сдвига, хост Yango, сбор кадров). */
     public void disableDebugAll() {
         mPrefs.edit().putBoolean(K_DEBUG, false).putBoolean(K_OFFSET, false).putBoolean(K_HOST, false)
-             .putBoolean(K_SCAP, false).putLong(K_DEBUG_UNTIL, 0).apply();
+             .putBoolean(K_SCAP, false).putBoolean(K_EXP_ST2, false).putBoolean(K_EXP_ROAD, false).putBoolean(K_EXP_ETA, false)
+             .putLong(K_DEBUG_UNTIL, 0).apply();
+        HudOut.EXP_STATUS2 = false; HudOut.EXP_ROAD = false; HudOut.EXP_ETA = false;
         DEBUG_ON = false; Dbg.enabled = false; TEST_OFFSET = false; HOST_ON = false; SCAP_ON = false;
         apply();
     }
