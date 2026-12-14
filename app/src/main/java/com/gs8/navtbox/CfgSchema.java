@@ -34,8 +34,8 @@ public final class CfgSchema {
     public static final Def[] ALL = new Def[]{
         new Def(BridgeService.K_HUD, G_HUD, "Показывать манёвры на HUD", "Вывод на приборную панель", B, 0, 0, 0, null, null, null, "0", true),
         new Def(BridgeService.K_TTS, G_HUD, "Голосовые подсказки поворотов", null, B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_TTS_CH, G_HUD, "Канал озвучки", "Медиа как у карты; навигация; спец. (поток 10)", E, 0, 0, 0, null,
-            new String[]{"MEDIA", "NAV", "ACC"}, new String[]{"Медиа", "Навигация", "Спец. (10)"}, "MEDIA", false),
+        new Def(BridgeService.K_TTS_CH, G_HUD, "Канал озвучки", "Навигация ГУ (GIS) — отдельная громкость навигации", E, 0, 0, 0, null,
+            new String[]{"MEDIA", "GIS", "GIS11"}, new String[]{"Медиа", "Навигация ГУ", "Навигация (поток 11)"}, "MEDIA", false),
         new Def(BridgeService.K_FINISH_HOLD_S, G_HUD, "Сколько держать «Вы прибыли»", null, I, 0, 0, 0,
             new int[]{0, 3, 5, 7, 10, 15}, null, new String[]{"Нет", "3 с", "5 с", "7 с", "10 с", "15 с"}, "7", false),
         new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
