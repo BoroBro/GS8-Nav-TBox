@@ -29,8 +29,8 @@ public class TtsAnnouncer {
     /** Канал озвучки: MEDIA — USAGE_MEDIA (stream 3, громкость музыки);
      *  GIS — канал навигации ГУ (ATCAudioManager: USAGE_GIS=17, CONTENT_TYPE_GIS=5, STREAM_GIS=11), отдельный ползунок
      *  «навигация»; GIS11 — тот же поток через KEY_PARAM_STREAM=11 без AudioAttributes (запасной способ). */
-    public static volatile String channel = "MEDIA";
-    private String initChannel = "MEDIA";
+    public static volatile String channel = "GIS";
+    private String initChannel = "GIS";
     private Context appCtx;
 
     private AudioManager am;
