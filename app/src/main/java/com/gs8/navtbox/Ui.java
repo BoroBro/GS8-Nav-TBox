@@ -86,10 +86,10 @@ public class Ui {
     public LinearLayout group(String title) {
         LinearLayout g = vbox();
         g.setBackground(shape(card, 24, line));
-        g.setPadding(d(26), d(10), d(26), d(8));
+        g.setPadding(d(22), d(6), d(22), d(4));
         TextView h = text(title.toUpperCase(), 18, acc, true);
         h.setLetterSpacing(0.06f);
-        h.setPadding(0, d(10), 0, d(8));
+        h.setPadding(0, d(6), 0, d(4));
         g.addView(h);
         return g;
     }
@@ -112,19 +112,19 @@ public class Ui {
     public LinearLayout row(LinearLayout parent, String title, String sub, View[] needs, View control) {
         LinearLayout r = hbox();
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setMinimumHeight(d(76));
-        r.setPadding(0, d(8), 0, d(8));
+        r.setMinimumHeight(d(60));
+        r.setPadding(0, d(5), 0, d(5));
         LinearLayout left = vbox();
-        TextView t = text(title, 23, tx, false);
+        TextView t = text(title, 21, tx, false);
         left.addView(t);
         if (sub != null && !sub.isEmpty()) {
-            TextView s = text(sub, 16, mut, false);
-            s.setPadding(0, d(3), 0, 0);
+            TextView s = text(sub, 15, mut, false);
+            s.setPadding(0, d(2), 0, 0);
             left.addView(s);
         }
         if (needs != null && needs.length > 0) {
             LinearLayout nb = hbox();
-            nb.setPadding(0, d(6), 0, 0);
+            nb.setPadding(0, d(4), 0, 0);
             for (View n : needs) {
                 LinearLayout.LayoutParams np = lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
                 np.rightMargin = d(8);
@@ -157,7 +157,7 @@ public class Ui {
         public Toggle(boolean init, BoolCb cb) {
             super(ctx);
             on = init; this.cb = cb;
-            setMinimumWidth(d(84)); setMinimumHeight(d(52));
+            setMinimumWidth(d(76)); setMinimumHeight(d(44));
             setOnClickListener(new OnClickListener() { public void onClick(View v) {
                 boolean n = !on;
                 if (Toggle.this.cb == null || Toggle.this.cb.on(n)) set(n);
@@ -165,13 +165,13 @@ public class Ui {
         }
         public void set(boolean v) { if (on != v) { on = v; invalidate(); } }
         public boolean isOn() { return on; }
-        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(d(84), d(52)); }
+        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(d(76), d(44)); }
         @Override protected void onDraw(Canvas c) {
             p.setColor(on ? ok : line);
             rc.set(0, 0, getWidth(), getHeight());
             c.drawRoundRect(rc, getHeight() / 2f, getHeight() / 2f, p);
             p.setColor(on ? 0xFFFFFFFF : mut);
-            float r = d(20), cx = on ? getWidth() - d(26) : d(26);
+            float r = d(17), cx = on ? getWidth() - d(22) : d(22);
             c.drawCircle(cx, getHeight() / 2f, r, p);
         }
     }
@@ -195,8 +195,8 @@ public class Ui {
                 final int idx = i;
                 TextView t = text(labels[i], 19, mut, false);
                 t.setGravity(Gravity.CENTER);
-                t.setMinHeight(d(52));
-                t.setPadding(d(16), 0, d(16), 0);
+                t.setMinHeight(d(44));
+                t.setPadding(d(14), 0, d(14), 0);
                 t.setOnClickListener(new OnClickListener() { public void onClick(View v) {
                     set(idx);
                     if (Segment.this.cb != null) Segment.this.cb.on(idx);
@@ -243,7 +243,7 @@ public class Ui {
     private TextView stepBtn(String label, final Runnable r) {
         TextView b = text(label, 30, tx, true);
         b.setGravity(Gravity.CENTER);
-        b.setMinWidth(d(76)); b.setMinHeight(d(60));
+        b.setMinWidth(d(64)); b.setMinHeight(d(50));
         b.setBackground(shape(card, 16, line));
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); }});
         return b;
@@ -280,24 +280,24 @@ public class Ui {
         StatCard c = new StatCard();
         c.view = vbox();
         c.view.setBackground(shape(card, 24, line));
-        c.view.setPadding(d(26), d(18), d(26), d(18));
+        c.view.setPadding(d(18), d(12), d(18), d(12));
         LinearLayout h = hbox();
-        c.title = text(title, 20, mut, false);
-        c.dot = text("●", 22, mut, false);
+        c.title = text(title, 17, mut, false);
+        c.dot = text("●", 18, mut, false);
         h.addView(c.title, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         h.addView(c.dot);
         c.view.addView(h);
         LinearLayout v = hbox();
         v.setGravity(Gravity.BOTTOM);
-        c.value = text("—", 40, tx, true);
-        c.unit = text("", 22, mut, false);
-        c.unit.setPadding(d(10), 0, 0, d(4));
+        c.value = text("—", 30, tx, true);
+        c.unit = text("", 18, mut, false);
+        c.unit.setPadding(d(8), 0, 0, d(3));
         v.addView(c.value); v.addView(c.unit);
-        LinearLayout.LayoutParams vp = lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        vp.topMargin = d(6);
+        LinearLayout.LayoutParams vp = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
+        vp.topMargin = d(4); vp.bottomMargin = d(2);
         v.setGravity(Gravity.CENTER_VERTICAL);
         c.view.addView(v, vp);
-        c.sub = text("", 19, mut, false);
+        c.sub = text("", 16, mut, false);
         c.view.addView(c.sub);
         return c;
     }
