@@ -69,6 +69,9 @@ public class BridgeService extends Service {
     // Опыты со скоростью в Yango (по умолчанию выключены, включаются в настройках бокса)
     public static final String K_X_PATIENT = "x_patient", K_X_HOLD = "x_hold", K_X_FULLHYB = "x_fullhyb",
                                K_X_GMSPING = "x_gmsping", K_X_NETFULL = "x_netfull", K_X_HIDEGNSS = "x_hidegnss";
+    // Опыты ГУ: дистанция по метру в ближнем режиме; скорость наружу «как на приборке» (путь всегда по реальной скорости)
+    public static final String K_X_NEAR1M = "x_near1m", K_X_ICMSPD = "x_icmspd";
+    public static volatile boolean X_NEAR1M = false, X_ICMSPD = false;
     public static volatile boolean X_HIDEGNSS = false;
     private long mHookCfgRt = 0;
     private float mLastGoodBrg = -1f; private long mLastGoodBrgRt = 0;
@@ -377,6 +380,7 @@ public class BridgeService extends Service {
         X_FULLHYB = mPrefs.getBoolean(K_X_FULLHYB, false); X_GMSPING = mPrefs.getBoolean(K_X_GMSPING, false);
         X_NETFULL = mPrefs.getBoolean(K_X_NETFULL, false);
         X_HIDEGNSS = mPrefs.getBoolean(K_X_HIDEGNSS, false);
+        X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
         sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
@@ -566,7 +570,7 @@ public class BridgeService extends Service {
         final float  brg = loc.hasBearing() ? loc.getBearing() : 0f;
         final boolean canSpdOk = "AUTO_CAN".equals(SPEED_SOURCE) && CanBridge.speedKmh >= 0
                 && (SystemClock.elapsedRealtime() - CanBridge.speedMs) < 3000;
-        final float  spd = canSpdOk ? (CanBridge.speedKmh / 3.6f) : (loc.hasSpeed() ? loc.getSpeed() : 0f);
+        final float  spd = canSpdOk ? ((X_ICMSPD ? (int) CanBridge.clusterKmh(CanBridge.speedKmh) : CanBridge.speedKmh) / 3.6f) : (loc.hasSpeed() ? loc.getSpeed() : 0f);
         final long   t   = loc.getTime();
         final int    su  = OWN_USED, sv = OWN_VIEW;
         int seq = mSeqOut++;
@@ -1346,6 +1350,7 @@ public class BridgeService extends Service {
                         mLastTbt = 0; mLastDist = -1; mLastDest = -1; mFinishLatchUntil = 0;
                     } else {
                     int dest = BNAV_DEST;
+                    HudOut.exactNow = X_NEAR1M && mNear;
                     mHudOut.showManeuver(BNAV_TBT, d, dest);
                     mLastTbt = BNAV_TBT; mLastDist = d; mLastDest = dest;
                     mFinishLatchUntil = 0;
