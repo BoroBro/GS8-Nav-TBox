@@ -123,7 +123,10 @@ public class ScreenNavReader {
                 if (bm != null) {
                     int w = bm.getWidth(), h = bm.getHeight();
                     int[] px = new int[w * h];
-                    bm.getPixels(px, 0, w, 0, 0, w, h);
+                    // 3.17: забираем только зону манёвров (лево-верх); остальной экран не читаем.
+                    // Если включён опытный READ_LIMIT — читаем весь кадр, как раньше.
+                    if (NavVision.READ_LIMIT) bm.getPixels(px, 0, w, 0, 0, w, h);
+                    else bm.getPixels(px, 0, w, 0, 0, (int)(w * NavVision.ZONE_W), (int)(h * NavVision.ZONE_H));
                     bm.recycle();
                     NavVision.Result r = NavVision.recognize(px, w, h, arrows, lanes, digM, digB, uMm, uMkm, uBm, uBkm);
                     frames++;
