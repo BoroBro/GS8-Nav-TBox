@@ -1422,7 +1422,7 @@ public class BridgeService extends Service {
         NavParsers.NavManeuver hst = YangoHost.lastManeuver;
         long hstMs = YangoHost.lastManeuverMs;
         boolean hstOk = hst != null && hst.navigating && hstMs != 0 && (now - hstMs) < 6000;
-        if (hstOk) return hst;                      // хост Car App — самый надёжный источник
+        if (hstOk) return carryCvIcon(hst, scr, scrMs, now);   // хост Car App — самый надёжный источник
         if (!ntfOk && !accOk) return null;
         NavParsers.NavManeuver chosen, other; long otherMs;
         if (accOk && (!ntfOk || accMs >= ntfMs)) { chosen = acc; other = ntf; otherMs = ntfMs; }
@@ -1431,7 +1431,24 @@ public class BridgeService extends Service {
         if (chosen.tbt == NavParsers.TBT_UNKNOWN && other != null
                 && other.tbt != NavParsers.TBT_UNKNOWN && otherMs != 0 && (now - otherMs) < 15000)
             chosen.tbt = other.tbt;
-        return chosen;
+        return carryCvIcon(chosen, scr, scrMs, now);
+    }
+
+    /**
+     * Пока поверх Yango открыто окно NavTBox (или любое другое), screencap панель не видит, и манёвр идёт
+     * из фоновых источников, у которых нет иконки (tbt=0) — на HUD пропадает стрелка. Если иконки нет, а CV
+     * видел панель недавно (<120 с) и дистанция фона не больше последней CV (+30 м допуск на округление,
+     * т.е. манёвр тот же, а не новый) — берём стрелку из последнего кадра CV. Возвращает копию.
+     */
+    private NavParsers.NavManeuver carryCvIcon(NavParsers.NavManeuver m, NavParsers.NavManeuver scr, long scrMs, long now) {
+        if (m == null || m.tbt != NavParsers.TBT_UNKNOWN || scr == null || !scr.navigating || scrMs == 0) return m;
+        if (now - scrMs > 120000 || scr.tbt <= 0) return m;
+        if (m.distMeters < 0 || scr.distMeters < 0 || m.distMeters > scr.distMeters + 30) return m;
+        NavParsers.NavManeuver c = new NavParsers.NavManeuver();
+        c.navigating = m.navigating; c.distMeters = m.distMeters; c.tbt = scr.tbt;
+        c.maneuverText = m.maneuverText; c.remaining = m.remaining; c.eta = m.eta; c.duration = m.duration;
+        c.hasIcon = true; c.sourcePkg = m.sourcePkg; c.profile = m.profile + "+cvicon";
+        return c;
     }
 
     // --- диаг-канал: шлём свой журнал второму устройству, принятое пишем в файл ---
