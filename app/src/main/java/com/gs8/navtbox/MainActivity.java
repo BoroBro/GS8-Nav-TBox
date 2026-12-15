@@ -919,6 +919,16 @@ public class MainActivity extends Activity {
                 int[] p = t[mTestIdx % t.length]; mTestIdx++;
                 String r = mTestHud.testDist(p[0], p[1]);
                 toast(r); mStatus.append("\n" + r); }}));
+            can.addView(ui.text("Опыты приборки: выкл. по умолчанию; работают только при включённой отладке и идущем ведении. Описание: docs/icm-experiments.md", 16, ui.warn, false));
+            ui.row(can, "Опыт A: статус навигации 2, затем 3", "Как штатная «Карта» при старте ведения", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ST2, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ST2, v).apply(); HudOut.EXP_STATUS2 = v && BridgeService.DEBUG_ON; apply(); return true; }}));
+            ui.row(can, "Опыт B: названия дорог", "Тестовый текст «ТЕ» / «СТ» в кадр 0x38F", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ROAD, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ROAD, v).apply(); HudOut.EXP_ROAD = v && BridgeService.DEBUG_ON; apply(); return true; }}));
+            ui.row(can, "Опыт C: время до цели", "Оценка по дистанции до цели при 40 км/ч, кадр 0x339", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ETA, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ETA, v).apply(); HudOut.EXP_ETA = v && BridgeService.DEBUG_ON; apply(); return true; }}));
             leftCol.addView(can);
         }
         LinearLayout.LayoutParams lc = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 40f);
