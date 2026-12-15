@@ -105,6 +105,9 @@ public class BridgeService extends Service {
     public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
     public static final String K_EXP_ST2  = "exp_navst2";      // опыт приборки A: статус навигации 2, затем 3 (ГУ)
     public static final String K_EXP_ROAD = "exp_road";        // опыт приборки B: названия дорог (ГУ)
+    public static final String K_EXP_LAT  = "exp_latin";       // опыт D: названия латиницей
+    public static final String K_EXP_ST1  = "exp_navst1";      // опыт E: статус навигации 1 при подключении
+    public static final String K_EXP_TRACE = "exp_trace";      // опыт F: журнал кадров ICM (только чтение)
     public static final String K_EXP_ETA  = "exp_eta";         // опыт приборки C: время до цели (ГУ)
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
     public static final String K_SCREEN  = "screen_cv_on";     // манёвры по скриншоту (CV), бокс
@@ -341,7 +344,8 @@ public class BridgeService extends Service {
         DEBUG_ON      = mPrefs.getBoolean(K_DEBUG, false);
         // все эмуляции и экспериментальное работают только при включённой отладке; иначе принудительно выключены
         if (!DEBUG_ON) mPrefs.edit().putBoolean(K_OFFSET, false).putBoolean(K_HOST, false).putBoolean(K_SCAP, false)
-            .putBoolean(K_EXP_ST2, false).putBoolean(K_EXP_ROAD, false).putBoolean(K_EXP_ETA, false).apply();
+            .putBoolean(K_EXP_ST2, false).putBoolean(K_EXP_ROAD, false).putBoolean(K_EXP_ETA, false)
+            .putBoolean(K_EXP_LAT, false).putBoolean(K_EXP_ST1, false).putBoolean(K_EXP_TRACE, false).apply();
         TEST_OFFSET = DEBUG_ON && mPrefs.getBoolean(K_OFFSET, false);
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
@@ -368,6 +372,9 @@ public class BridgeService extends Service {
         HudOut.EXP_STATUS2 = DEBUG_ON && mPrefs.getBoolean(K_EXP_ST2, false);
         HudOut.EXP_ROAD    = DEBUG_ON && mPrefs.getBoolean(K_EXP_ROAD, false);
         HudOut.EXP_ETA     = DEBUG_ON && mPrefs.getBoolean(K_EXP_ETA, false);
+        HudOut.EXP_LATIN   = DEBUG_ON && mPrefs.getBoolean(K_EXP_LAT, false);
+        HudOut.EXP_ST1     = DEBUG_ON && mPrefs.getBoolean(K_EXP_ST1, false);
+        HudOut.EXP_TRACE   = DEBUG_ON && mPrefs.getBoolean(K_EXP_TRACE, false);
         SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
         SPEED_SOURCE  = mPrefs.getString(K_SPEED_SOURCE, "GPS");
     }
@@ -1169,7 +1176,7 @@ public class BridgeService extends Service {
             mTts.init(getApplicationContext());
         }
         // ГУ: слушаем CAN-скорость, только если выбран источник Авто(CAN)
-        boolean wantCan = HudOut.hasMeter(this) && "AUTO_CAN".equals(SPEED_SOURCE) && CanBridge.hasCanService(this);
+        boolean wantCan = HudOut.hasMeter(this) && ("AUTO_CAN".equals(SPEED_SOURCE) || HudOut.EXP_TRACE) && CanBridge.hasCanService(this);
         if (wantCan && !CanBridge.listening) CAN.startListening(this);
         else if (!wantCan && CanBridge.listening) CAN.stopListening();
         // хост Yango (Car App) — на боксе, где установлен навигатор
@@ -1388,8 +1395,10 @@ public class BridgeService extends Service {
     public void disableDebugAll() {
         mPrefs.edit().putBoolean(K_DEBUG, false).putBoolean(K_OFFSET, false).putBoolean(K_HOST, false)
              .putBoolean(K_SCAP, false).putBoolean(K_EXP_ST2, false).putBoolean(K_EXP_ROAD, false).putBoolean(K_EXP_ETA, false)
+             .putBoolean(K_EXP_LAT, false).putBoolean(K_EXP_ST1, false).putBoolean(K_EXP_TRACE, false)
              .putLong(K_DEBUG_UNTIL, 0).apply();
         HudOut.EXP_STATUS2 = false; HudOut.EXP_ROAD = false; HudOut.EXP_ETA = false;
+        HudOut.EXP_LATIN = false; HudOut.EXP_ST1 = false; HudOut.EXP_TRACE = false;
         DEBUG_ON = false; Dbg.enabled = false; TEST_OFFSET = false; HOST_ON = false; SCAP_ON = false;
         apply();
     }

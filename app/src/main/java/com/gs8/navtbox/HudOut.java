@@ -34,6 +34,9 @@ public class HudOut {
     public static volatile boolean EXP_STATUS2 = false;   // A: статус навигации 2, затем 3 (как setMapStatus штатной «Карты»)
     public static volatile boolean EXP_ROAD    = false;   // B: названия текущей/следующей дороги (кадр 0x38F), тестовый текст
     public static volatile boolean EXP_ETA     = false;   // C: время до цели (0x339), оценка по дистанции при 40 км/ч
+    public static volatile boolean EXP_LATIN   = false;   // D: названия дорог латиницей (проверка кириллицы); включает передачу названий
+    public static volatile boolean EXP_ST1     = false;   // E: статус навигации 1 («подключено», как updateNaviConnStateChange) перед 2/3
+    public static volatile boolean EXP_TRACE   = false;   // F: журнал реакции приборки (кадры ICM) в icmtrace.txt, см. CanBridge
     private int mLastEtaMin = -1;
     private boolean mNavOn = false;
 
@@ -100,13 +103,16 @@ public class HudOut {
             long now = android.os.SystemClock.elapsedRealtime();
             boolean full = !mNavOn || (now - mLastFullMs) >= KEEPALIVE_MS;
             if (full) {
+                if (EXP_ST1 && !mNavOn) mSt.invoke(mBus, 1);       // опыт E: «подключено»
                 if (EXP_STATUS2 && !mNavOn) mSt.invoke(mBus, 2);   // опыт A: при старте 2, затем 3 (как MapProcessor.setMapStatus)
                 mSt.invoke(mBus, 3);             // навигация идёт
                 mRoad.invoke(mBus, 0);
-                if (EXP_ROAD) {                  // опыт B: тестовые названия (до 2 символов: так ограничивает штатный MapBus)
-                    if (mCurRoad != null)  mCurRoad.invoke(mBus, "ТЕ");
-                    if (mNextRoad != null) mNextRoad.invoke(mBus, "СТ");
+                if (EXP_ROAD || EXP_LATIN) {     // опыт B (кириллица) / D (латиница): тестовые названия до 2 символов (ограничение штатного MapBus)
+                    if (mCurRoad != null)  mCurRoad.invoke(mBus, EXP_LATIN ? "AB" : "ТЕ");
+                    if (mNextRoad != null) mNextRoad.invoke(mBus, EXP_LATIN ? "CD" : "СТ");
                 }
+                if (EXP_TRACE) CanBridge.traceMark("TX st1=" + EXP_ST1 + " st2=" + EXP_STATUS2 + " road=" + (EXP_ROAD || EXP_LATIN)
+                        + (EXP_LATIN ? "(lat)" : "") + " eta=" + EXP_ETA + " tbt=" + tbt + " dist=" + distMeters + " dest=" + destMeters);
                 mLastFullMs = now;
                 mLastTbtSent = -1; mLastDistSent = -1; mLastDestSent = -1;
                 mLastUnitSent = -1; mLastDestUnitSent = -1;
