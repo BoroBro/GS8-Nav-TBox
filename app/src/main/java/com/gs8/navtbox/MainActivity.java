@@ -926,6 +926,12 @@ public class MainActivity extends Activity {
             ui.row(can, "Опыт F: журнал реакции приборки", "Только чтение: кадры ICM и отметки передач в icmtrace.txt", null,
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_TRACE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_EXP_TRACE, v).apply(); HudOut.EXP_TRACE = v && BridgeService.DEBUG_ON; apply(); return true; }}));
+            ui.row(can, "Дистанция до манёвра по метру", "В ближнем режиме HUD уменьшается на 1 м, а не на 10 м (как штатная «Карта»). Шаг отсчёта 200 мс", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_X_NEAR1M, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_X_NEAR1M, v).apply(); BridgeService.X_NEAR1M = v; apply(); return true; }}));
+            ui.row(can, "Скорость наружу как на приборке", "Скорость в Yango и Стрелку считается по таблице приборки (выше реальной). Путь до манёвра всегда по реальной скорости CAN", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
             leftCol.addView(can);
         }
         LinearLayout.LayoutParams lc = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 40f);

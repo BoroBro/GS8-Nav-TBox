@@ -115,8 +115,11 @@ public class HudOut {
     private long mLastFullMs = 0;
 
     /** Шаг квантования значения: чем ближе манёвр, тем точнее; вдали — реже. */
+    /** Опыт: в ближнем режиме отдавать дистанцию с шагом 1 м (как штатная «Карта»), а не 10 м. Ставит BridgeService. */
+    public static volatile boolean exactNow = false;
+
     private static int quant(int v) {
-        if (v <= 1000) return Math.round(v / 10f) * 10;
+        if (v <= 1000) return exactNow ? v : Math.round(v / 10f) * 10;
         return v;   // >1 км уже округлено до 10 м в scaledDist
     }
 
