@@ -28,6 +28,13 @@ public class HudOut {
 
     private Object mBus;
     private Method mSt, mRoad, mUnit, mDist, mIcon, mDestUnit, mDestDist;
+    private Method mCurRoad, mNextRoad, mHours, mMinutes;   // опыты приборки (A–C), см. docs/icm-experiments.md
+
+    /** Опыты вывода на экран приборки (выкл. по умолчанию, включаются только при отладке). Только штатные поля MapBus. */
+    public static volatile boolean EXP_STATUS2 = false;   // A: статус навигации 2, затем 3 (как setMapStatus штатной «Карты»)
+    public static volatile boolean EXP_ROAD    = false;   // B: названия текущей/следующей дороги (кадр 0x38F), тестовый текст
+    public static volatile boolean EXP_ETA     = false;   // C: время до цели (0x339), оценка по дистанции при 40 км/ч
+    private int mLastEtaMin = -1;
     private boolean mNavOn = false;
 
     /** Есть ли на этом устройстве штатный MeterController (то есть это ГУ). */
@@ -52,6 +59,10 @@ public class HudOut {
             mIcon     = mb.getMethod("sendNaviIconTBT", int.class);
             try { mDestUnit = mb.getMethod("sendMaviDestDistUnit", int.class); } catch (Throwable ignore) {}
             try { mDestDist = mb.getMethod("sendNaviDestDistInfo", int.class); } catch (Throwable ignore) {}
+            try { mCurRoad  = mb.getMethod("sendCurrentRoadName", String.class); } catch (Throwable ignore) {}
+            try { mNextRoad = mb.getMethod("sendNextRoadName", String.class); } catch (Throwable ignore) {}
+            try { mMinutes  = mb.getMethod("sendNaviMinitue", int.class); } catch (Throwable ignore) {}
+            try { mHours    = mb.getMethod("sendNaviHours", int.class); } catch (Throwable ignore) {}
             available = true;
             status = "MapBus готов";
             Log.i(TAG, "MapBus инициализирован");
@@ -89,8 +100,13 @@ public class HudOut {
             long now = android.os.SystemClock.elapsedRealtime();
             boolean full = !mNavOn || (now - mLastFullMs) >= KEEPALIVE_MS;
             if (full) {
+                if (EXP_STATUS2 && !mNavOn) mSt.invoke(mBus, 2);   // опыт A: при старте 2, затем 3 (как MapProcessor.setMapStatus)
                 mSt.invoke(mBus, 3);             // навигация идёт
                 mRoad.invoke(mBus, 0);
+                if (EXP_ROAD) {                  // опыт B: тестовые названия (до 2 символов: так ограничивает штатный MapBus)
+                    if (mCurRoad != null)  mCurRoad.invoke(mBus, "ТЕ");
+                    if (mNextRoad != null) mNextRoad.invoke(mBus, "СТ");
+                }
                 mLastFullMs = now;
                 mLastTbtSent = -1; mLastDistSent = -1; mLastDestSent = -1;
                 mLastUnitSent = -1; mLastDestUnitSent = -1;
@@ -119,6 +135,13 @@ public class HudOut {
                     if (mDestUnit != null) mDestUnit.invoke(mBus, unit);
                     mDestDist.invoke(mBus, val);
                     mLastDestUnitSent = unit; mLastDestSent = val; writes++;
+                }
+            }
+            if (EXP_ETA && destMeters >= 0 && mMinutes != null && mHours != null) {   // опыт C: оценка по 40 км/ч (~667 м/мин)
+                int min = Math.round(destMeters / 667f);
+                if (min != mLastEtaMin) {
+                    mMinutes.invoke(mBus, min % 60); mHours.invoke(mBus, min / 60);
+                    mLastEtaMin = min; writes++;
                 }
             }
             mNavOn = true;
@@ -158,7 +181,7 @@ public class HudOut {
     /** Погасить вывод (ведение завершено). */
     public synchronized void clear() {
         if (mBus == null || !mNavOn) return;
-        try { mSt.invoke(mBus, 4); mNavOn = false; mLastFullMs = 0; mIconShown = 0; status = "погашено"; }
+        try { mSt.invoke(mBus, 4); mNavOn = false; mLastFullMs = 0; mIconShown = 0; mLastEtaMin = -1; status = "погашено"; }
         catch (Throwable t) { Log.w(TAG, "clear", t); }
     }
 }
