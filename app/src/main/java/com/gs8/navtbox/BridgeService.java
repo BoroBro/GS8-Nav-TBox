@@ -71,6 +71,7 @@ public class BridgeService extends Service {
                                K_X_GMSPING = "x_gmsping", K_X_NETFULL = "x_netfull", K_X_HIDEGNSS = "x_hidegnss";
     public static volatile boolean X_HIDEGNSS = false;
     private long mHookCfgRt = 0;
+    private float mLastGoodBrg = -1f; private long mLastGoodBrgRt = 0;
     /** Передать хуку в Yango настройку «скрывать настоящий GNSS» (раз в 10 с и сразу при смене). */
     private void sendHookCfg(boolean force) {
         try {
@@ -810,6 +811,22 @@ public class BridgeService extends Service {
             if (effSpd > 0.5f) { mLastGoodSpd = effSpd; mLastGoodSpdRt = nowRt; }
             CAR_SPD = effSpd;
             loc.setSpeed(effSpd);
+
+            // Курс: ГУ иногда шлёт пустой курс 0,0 (нет курса). Достраивание и Yango используют его как настоящий:
+            // позиция уезжает на север, сбивается привязка к дороге и перестройка маршрута. Берём курс из смещения позиции
+            // (движемся) или держим последний хороший курс (до 5 с).
+            if (Math.abs(loc.getBearing()) < 0.001f) {
+                float fixB = -1f;
+                if (effSpd > 1.0f && mCarLoc != null && disp >= 3.0 && dtPrev > 0.2f && dtPrev < 5f) {
+                    double dLa = loc.getLatitude() - mCarLoc.getLatitude();
+                    double dLo = (loc.getLongitude() - mCarLoc.getLongitude()) * Math.cos(Math.toRadians(loc.getLatitude()));
+                    double bb = Math.toDegrees(Math.atan2(dLo, dLa));
+                    if (bb < 0) bb += 360.0;
+                    fixB = (float) bb;
+                } else if (mLastGoodBrg >= 0f && (nowRt - mLastGoodBrgRt) < 5000) fixB = mLastGoodBrg;
+                if (fixB >= 0f) loc.setBearing(fixB);
+            } else { mLastGoodBrg = loc.getBearing(); mLastGoodBrgRt = nowRt; }
+            if (Math.abs(loc.getBearing()) > 0.001f) { mLastGoodBrg = loc.getBearing(); mLastGoodBrgRt = nowRt; }
 
             // --- оценка угловой скорости (для экстраполяции) ---
             if (mCarLoc != null && mCarLocRtMs > 0) {

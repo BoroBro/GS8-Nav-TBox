@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
     private TextView mHookTag;
     private Ui.Toggle mDebugToggle;
     // Отладка
-    private LinearLayout mDebugLock, mDebugBody;
+    private LinearLayout mDebugBody;
     private TextView mStatus, mDebugOffNote;
 
     private final Runnable mTick = new Runnable() { public void run() { render(); mUi.postDelayed(this, 1000); } };
@@ -833,13 +833,7 @@ public class MainActivity extends Activity {
     }
     private static String signed(int v) { return (v > 0 ? "+" : "") + v; }
 
-    private boolean isMoving() {
-        float v = Math.max(Math.max(BridgeService.EFF_SPD, BridgeService.CAR_SPD), BridgeService.RAW_SPD);
-        return v > 1.4f;   // ~5 км/ч
-    }
-
     private boolean setDebug(boolean on) {
-        if (on && isMoving()) { toast("На ходу отладка недоступна"); return false; }
         SharedPreferences.Editor e = mPrefs.edit().putBoolean(BridgeService.K_DEBUG, on);
         if (!on) e.putBoolean(BridgeService.K_SCAP, false).putBoolean(BridgeService.K_OFFSET, false)
                   .putBoolean(BridgeService.K_HOST, false).putLong(BridgeService.K_DEBUG_UNTIL, 0);
@@ -856,13 +850,6 @@ public class MainActivity extends Activity {
 
     private View buildDebugPage() {
         LinearLayout page = ui.vbox();
-        mDebugLock = ui.hbox();
-        mDebugLock.setGravity(Gravity.CENTER_VERTICAL);
-        mDebugLock.setBackground(ui.shape(ui.mix(ui.warn, ui.card, 0.16f), 24, ui.warn));
-        mDebugLock.setPadding(ui.d(32), ui.d(22), ui.d(32), ui.d(22));
-        mDebugLock.addView(ui.text("Отладка недоступна, пока машина едет. Остановитесь, чтобы продолжить.", 26, ui.tx, true));
-        mDebugLock.setVisibility(View.GONE);
-        page.addView(mDebugLock);
 
         mDebugBody = ui.hbox();
         LinearLayout leftCol = ui.vbox();
@@ -1044,7 +1031,6 @@ public class MainActivity extends Activity {
         boolean dbgOn = mPrefs.getBoolean(BridgeService.K_DEBUG, false);
         long until = mPrefs.getLong(BridgeService.K_DEBUG_UNTIL, 0);
         if (dbgOn && until > 0 && System.currentTimeMillis() > until) { setDebug(false); mDebugToggle.set(false); dbgOn = false; }
-        if (dbgOn && isMoving()) { /* раздел блокируется ниже, сбор не останавливаем */ }
 
         if (mHookTag != null) {
             boolean a = hookAlive();
@@ -1069,10 +1055,7 @@ public class MainActivity extends Activity {
         if (mPage == PAGE_STATUS) renderStatus();
         if (mPage == PAGE_SETTINGS) renderChecklist();
         if (mPage == PAGE_DEBUG) {
-            boolean mv = isMoving();
-            mDebugLock.setVisibility(mv ? View.VISIBLE : View.GONE);
-            mDebugBody.setVisibility(mv ? View.GONE : View.VISIBLE);
-            if (!mv && dbgOn) mStatus.setText(buildLog());
+            if (dbgOn) mStatus.setText(buildLog());
         }
     }
 
