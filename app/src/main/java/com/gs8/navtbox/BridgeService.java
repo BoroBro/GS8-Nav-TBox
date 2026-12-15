@@ -1167,7 +1167,7 @@ public class BridgeService extends Service {
         startDiagRx();                              // диаг-журнал от второго устройства
         startFrameRx();                             // приём кадров экрана (ГУ пишет в files/frames)
         HUD_OUT = mPrefs.getBoolean(K_HUD, false);
-        if (HUD_OUT && mHudOut == null && HudOut.hasMeter(this)) {
+        if ((HUD_OUT || HudOut.expAny()) && mHudOut == null && HudOut.hasMeter(this)) {
             mHudOut = new HudOut();
             mHudOut.init(this);
         }
@@ -1294,6 +1294,9 @@ public class BridgeService extends Service {
                     && (SystemClock.elapsedRealtime() - CanBridge.speedMs) < 3000) {
                 sendUdp(mLastSrcLoc);
             }
+
+            // ГУ: опыты приборки при выключенных манёврах на HUD (ведёт штатная «Карта»): только дописываем свои поля
+            if (!HUD_OUT && mHudOut != null && HudOut.expAny() && DEBUG_ON) mHudOut.showExtrasOnly();
 
             // ГУ: рисуем / держим финиш / гасим
             if (HUD_OUT && mHudOut != null) {
