@@ -67,6 +67,25 @@ public class CanBridge {
     private static final java.util.HashMap<Integer, String> traceLast = new java.util.HashMap<>();
     private static final java.util.HashMap<Integer, Long> traceMs = new java.util.HashMap<>();
 
+    /**
+     * Показание приборки по истинной скорости (608). Таблица из MCU приборки DIC803A (ветка A,
+     * подтверждена парами 608/850 на машине: 94 % точных совпадений, остальные в пределах 1 км/ч):
+     * 0->0, 20->24, 40->45, 60->66, 80->86,5, 100->107, 120->127, 140->148,5, 160->168,5, 180->190,
+     * 200->210, 220->231,5, 240->251,5; между точками линейно, выше крайних значение крайнее.
+     * Приборка отбрасывает дробную часть (целые км/ч).
+     */
+    private static final float[] CL_X = {0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240};
+    private static final float[] CL_Y = {0, 24, 45, 66, 86.5f, 107, 127, 148.5f, 168.5f, 190, 210, 231.5f, 251.5f};
+
+    public static float clusterKmh(float trueKmh) {
+        if (trueKmh <= 0f) return 0f;
+        for (int i = 0; i < CL_X.length - 1; i++) {
+            if (trueKmh <= CL_X[i + 1])
+                return CL_Y[i] + (trueKmh - CL_X[i]) * (CL_Y[i + 1] - CL_Y[i]) / (CL_X[i + 1] - CL_X[i]);
+        }
+        return CL_Y[CL_Y.length - 1];
+    }
+
     public static volatile boolean available = false;     // CanProxy поднялся
     public static volatile String  status = "не инициализирован";
     public static volatile boolean listening = false;
