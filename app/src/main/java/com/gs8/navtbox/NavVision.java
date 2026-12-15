@@ -147,11 +147,16 @@ public class NavVision {
     }
 
     /** Основной разбор кадра. */
+    /** Читать ли знак ограничения скорости в правой верхней части экрана (по умолчанию выкл. с 3.17). */
+    public static volatile boolean READ_LIMIT=false;
+    /** Зона экрана, в которой ищется панель манёвров: левые 42% по ширине, верхние 45% по высоте. */
+    public static final double ZONE_W=0.42, ZONE_H=0.45;
+
     public static Result recognize(int[] px,int w,int h,
             List<Tmpl> arrows,List<Tmpl> lanes,boolean[][][] digM,boolean[][][] digB,
             boolean[][] unitM_m,boolean[][] unitM_km,boolean[][] unitB_m,boolean[][] unitB_km){
         Result res=new Result();
-        int rw=(int)(w*0.42), rh=(int)(h*0.45);
+        int rw=(int)(w*ZONE_W), rh=(int)(h*ZONE_H);
         byte[] bmask=new byte[rw*rh];
         for(int y=0;y<rh;y++)for(int x=0;x<rw;x++){ if(blue(hsv(px[y*w+x]))) bmask[y*rw+x]=1; }
         bmask=erode(dilate(bmask,rw,rh,7),rw,rh,7);
@@ -244,7 +249,8 @@ public class NavVision {
             res.maneuver=n1; res.tbt=NAV.getOrDefault(n1,0); res.conf=String.format(Locale.US,"%.2f/%s %.2f",b1,n2,b2);
         } else res.type="unknown";
 
-        res.limit=readLimit(px,w,h,digM,digB);
+        // v3.17: чтение лимита скорости (readLimit) отключено по умолчанию — на HUD он не передаётся, экран читаем только в зоне манёвров
+        if(READ_LIMIT) res.limit=readLimit(px,w,h,digM,digB);
         return res;
     }
 
