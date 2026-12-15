@@ -878,6 +878,7 @@ public class MainActivity extends Activity {
             xRow(xs, "Откат без снятия mock", "При плохом ГУ mock остаётся: координаты бокса + скорость CAN во все провайдеры, Yango не видит голый GPS бокса", BridgeService.K_X_FULLHYB);
             xRow(xs, "Подтверждать mock в Google fused", "Раз в 30 с заново включать режим mock в GMS (если Play Services его сбросили)", BridgeService.K_X_GMSPING);
             xRow(xs, "Network-mock точный и со скоростью", "Как GPS (вместо грубого без скорости); с хуком Yango это мог быть источник «скорости от вышки»", BridgeService.K_X_NETFULL);
+            xRow(xs, "Скрывать от Yango настоящий GNSS бокса", "Yango не видит спутники и измерения GNSS (слабый сигнал бокса мог давать «шальную» скорость). После смены закройте и откройте Yango. Нужен активный хук", BridgeService.K_X_HIDEGNSS);
             leftCol.addView(xs);
             gap(leftCol);
             LinearLayout em = ui.group("Эмуляции и опыты");

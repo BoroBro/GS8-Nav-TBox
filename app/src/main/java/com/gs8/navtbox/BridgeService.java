@@ -68,7 +68,22 @@ public class BridgeService extends Service {
     public static final String K_NEAR_THR = "near_thr_m";      // порог входа в ближний режим, м
     // Опыты со скоростью в Yango (по умолчанию выключены, включаются в настройках бокса)
     public static final String K_X_PATIENT = "x_patient", K_X_HOLD = "x_hold", K_X_FULLHYB = "x_fullhyb",
-                               K_X_GMSPING = "x_gmsping", K_X_NETFULL = "x_netfull";
+                               K_X_GMSPING = "x_gmsping", K_X_NETFULL = "x_netfull", K_X_HIDEGNSS = "x_hidegnss";
+    public static volatile boolean X_HIDEGNSS = false;
+    private long mHookCfgRt = 0;
+    private float mLastGoodBrg = -1f; private long mLastGoodBrgRt = 0;
+    /** Передать хуку в Yango настройку «скрывать настоящий GNSS» (раз в 10 с и сразу при смене). */
+    private void sendHookCfg(boolean force) {
+        try {
+            long now = SystemClock.elapsedRealtime();
+            if (!force && now - mHookCfgRt < 10000) return;
+            mHookCfgRt = now;
+            Intent i = new Intent("com.gs8.navtbox.HOOK_CFG");
+            i.setPackage("com.yango.maps.android");
+            i.putExtra("gnss", X_HIDEGNSS);
+            sendBroadcast(i);
+        } catch (Throwable ignore) {}
+    }
     public static volatile boolean X_PATIENT = false, X_HOLD = false, X_FULLHYB = false, X_GMSPING = false, X_NETFULL = false;
     private volatile boolean mBoxFeed = false;      // FULLHYB: ГУ плох, mock остаётся, подаём координаты бокса + скорость CAN
     private long mGmsPingRt = 0;
@@ -141,7 +156,7 @@ public class BridgeService extends Service {
     public static final String ACT_HOOK_ALIVE = "com.gs8.navtbox.HOOK_ALIVE";
     public static volatile long HOOK_SEEN_MS = 0;   // когда в последний раз хук внутри Yango подал признак жизни
     private final BroadcastReceiver mHookRx = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { HOOK_SEEN_MS = System.currentTimeMillis(); }
+        @Override public void onReceive(Context c, Intent i) { HOOK_SEEN_MS = System.currentTimeMillis(); sendHookCfg(false); }
     };
     public static volatile boolean MOCK_ACTIVE = false, MOCK_DENIED = false;
     public static volatile String  MOCK_ERR = "", REASON = "—", PEER = "";
@@ -361,6 +376,8 @@ public class BridgeService extends Service {
         X_PATIENT = mPrefs.getBoolean(K_X_PATIENT, false); X_HOLD = mPrefs.getBoolean(K_X_HOLD, false);
         X_FULLHYB = mPrefs.getBoolean(K_X_FULLHYB, false); X_GMSPING = mPrefs.getBoolean(K_X_GMSPING, false);
         X_NETFULL = mPrefs.getBoolean(K_X_NETFULL, false);
+        X_HIDEGNSS = mPrefs.getBoolean(K_X_HIDEGNSS, false);
+        sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
@@ -794,6 +811,22 @@ public class BridgeService extends Service {
             if (effSpd > 0.5f) { mLastGoodSpd = effSpd; mLastGoodSpdRt = nowRt; }
             CAR_SPD = effSpd;
             loc.setSpeed(effSpd);
+
+            // Курс: ГУ иногда шлёт пустой курс 0,0 (нет курса). Достраивание и Yango используют его как настоящий:
+            // позиция уезжает на север, сбивается привязка к дороге и перестройка маршрута. Берём курс из смещения позиции
+            // (движемся) или держим последний хороший курс (до 5 с).
+            if (Math.abs(loc.getBearing()) < 0.001f) {
+                float fixB = -1f;
+                if (effSpd > 1.0f && mCarLoc != null && disp >= 3.0 && dtPrev > 0.2f && dtPrev < 5f) {
+                    double dLa = loc.getLatitude() - mCarLoc.getLatitude();
+                    double dLo = (loc.getLongitude() - mCarLoc.getLongitude()) * Math.cos(Math.toRadians(loc.getLatitude()));
+                    double bb = Math.toDegrees(Math.atan2(dLo, dLa));
+                    if (bb < 0) bb += 360.0;
+                    fixB = (float) bb;
+                } else if (mLastGoodBrg >= 0f && (nowRt - mLastGoodBrgRt) < 5000) fixB = mLastGoodBrg;
+                if (fixB >= 0f) loc.setBearing(fixB);
+            } else { mLastGoodBrg = loc.getBearing(); mLastGoodBrgRt = nowRt; }
+            if (Math.abs(loc.getBearing()) > 0.001f) { mLastGoodBrg = loc.getBearing(); mLastGoodBrgRt = nowRt; }
 
             // --- оценка угловой скорости (для экстраполяции) ---
             if (mCarLoc != null && mCarLocRtMs > 0) {
