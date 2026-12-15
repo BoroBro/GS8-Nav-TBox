@@ -929,6 +929,15 @@ public class MainActivity extends Activity {
             ui.row(can, "Опыт C: время до цели", "Оценка по дистанции до цели при 40 км/ч, кадр 0x339", null,
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ETA, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_EXP_ETA, v).apply(); HudOut.EXP_ETA = v && BridgeService.DEBUG_ON; apply(); return true; }}));
+            ui.row(can, "Опыт D: названия латиницей", "«AB» / «CD» вместо кириллицы, кадр 0x38F", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_LAT, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_EXP_LAT, v).apply(); HudOut.EXP_LATIN = v && BridgeService.DEBUG_ON; apply(); return true; }}));
+            ui.row(can, "Опыт E: статус навигации 1 перед 2/3", "Как «Карта» при подключении к серверу навигации", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ST1, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ST1, v).apply(); HudOut.EXP_ST1 = v && BridgeService.DEBUG_ON; apply(); return true; }}));
+            ui.row(can, "Опыт F: журнал реакции приборки", "Только чтение: кадры ICM и отметки передач в icmtrace.txt", null,
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_TRACE, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_EXP_TRACE, v).apply(); HudOut.EXP_TRACE = v && BridgeService.DEBUG_ON; apply(); return true; }}));
             leftCol.addView(can);
         }
         LinearLayout.LayoutParams lc = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 40f);

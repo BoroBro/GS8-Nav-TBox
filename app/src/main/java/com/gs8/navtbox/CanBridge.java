@@ -62,6 +62,10 @@ public class CanBridge {
     private static java.io.Writer pairLog;
     private static long pairLogFlushMs = 0;
     private static java.io.File pairFile;
+    private static java.io.File traceFile;
+    private static java.io.Writer traceLog;
+    private static final java.util.HashMap<Integer, String> traceLast = new java.util.HashMap<>();
+    private static final java.util.HashMap<Integer, Long> traceMs = new java.util.HashMap<>();
 
     public static volatile boolean available = false;     // CanProxy поднялся
     public static volatile String  status = "не инициализирован";
@@ -133,7 +137,7 @@ public class CanBridge {
         if (listening) return true;
         try {
             java.io.File dir = ctx.getApplicationContext().getExternalFilesDir(null);
-            if (dir != null) pairFile = new java.io.File(dir, "speedpairs.csv");
+            if (dir != null) { pairFile = new java.io.File(dir, "speedpairs.csv"); traceFile = new java.io.File(dir, "icmtrace.txt"); }
         } catch (Throwable ignore) {}
         try {
             Object proxy = Proxy.newProxyInstance(mClassLoader, new Class<?>[]{mListenerIface},
@@ -173,6 +177,7 @@ public class CanBridge {
         try {
             if (bytes == null || bytes.length < 2) return;
             int head = headId(bytes[0], bytes[1]);
+            if (HudOut.EXP_TRACE && (head == 662 || head == 843 || head == 851 || head == 798 || head == HEAD_ICM_3_B)) traceFrame(head, bytes);
             if (head == HEAD_VEHICLE_SPEED) {
                 int vd = getIntByBit(bytes, 37, 1);
                 if (vd == 1) {
@@ -218,6 +223,44 @@ public class CanBridge {
         } catch (Throwable t) {
             pairLog = null;
         }
+    }
+
+    /**
+     * Журнал реакции приборки (опыт F, только чтение): кадры ICM 662/843/851/798/850 и отметки наших передач.
+     * Файл Android/data/пакет/files/icmtrace.txt (adb pull). Кадр пишется при изменении (850 не чаще 1 раза в 2 с),
+     * размер ограничен 6 МБ, после чего файл начинается заново. В шину ничего не пишется.
+     */
+    private static synchronized void traceWrite(String line) {
+        try {
+            if (traceLog == null) {
+                if (traceFile == null) return;
+                boolean fresh = !traceFile.exists() || traceFile.length() > 6L * 1024 * 1024;
+                traceLog = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                        new java.io.FileOutputStream(traceFile, !fresh), "UTF-8"));
+            }
+            traceLog.write(System.currentTimeMillis() + " " + line + "\n");
+            traceLog.flush();
+        } catch (Throwable t) { traceLog = null; }
+    }
+
+    public static void traceMark(String s) {
+        long now = SystemClock.elapsedRealtime();
+        Long last = traceMs.get(-1);
+        if (last != null && now - last < 5000) return;   // отметки раз в 5 с
+        traceMs.put(-1, now);
+        traceWrite("MARK " + s);
+    }
+
+    private static void traceFrame(int head, byte[] bytes) {
+        long now = SystemClock.elapsedRealtime();
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) sb.append(String.format("%02x", b & 255));
+        String hex = sb.toString();
+        Long last = traceMs.get(head);
+        if (head == HEAD_ICM_3_B) { if (last != null && now - last < 2000) return; }
+        else if (hex.equals(traceLast.get(head)) || (last != null && now - last < 300)) return;
+        traceLast.put(head, hex); traceMs.put(head, now);
+        traceWrite("head " + head + " " + hex);
     }
 
     // Запись в CAN (setCanData) из NavTBox удалена намеренно: единственный опыт (TSR) выключал TSR камеры

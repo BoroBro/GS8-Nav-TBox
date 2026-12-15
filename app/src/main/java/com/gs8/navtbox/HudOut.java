@@ -34,7 +34,39 @@ public class HudOut {
     public static volatile boolean EXP_STATUS2 = false;   // A: статус навигации 2, затем 3 (как setMapStatus штатной «Карты»)
     public static volatile boolean EXP_ROAD    = false;   // B: названия текущей/следующей дороги (кадр 0x38F), тестовый текст
     public static volatile boolean EXP_ETA     = false;   // C: время до цели (0x339), оценка по дистанции при 40 км/ч
+    public static volatile boolean EXP_LATIN   = false;   // D: названия дорог латиницей (проверка кириллицы); включает передачу названий
+    public static volatile boolean EXP_ST1     = false;   // E: статус навигации 1 («подключено», как updateNaviConnStateChange) перед 2/3
+    public static volatile boolean EXP_TRACE   = false;   // F: журнал реакции приборки (кадры ICM) в icmtrace.txt, см. CanBridge
     private int mLastEtaMin = -1;
+    private long mExtrasMs = 0;
+
+    /** Включён ли хоть один опыт, который что-то шлёт (F — только чтение, не считается). */
+    public static boolean expAny() { return EXP_STATUS2 || EXP_ROAD || EXP_LATIN || EXP_ETA || EXP_ST1; }
+
+    /**
+     * Опыты БЕЗ манёвров NavTBox: настройка «манёвры на HUD» выключена, ведёт штатная «Карта» (она сама шлёт иконку,
+     * дистанцию и статус). Мы не трогаем иконку/дистанцию, не гасим вывод и не останавливаем «Карту», только раз в 3 с
+     * дописываем свои тестовые поля: статусы 1/2/3, названия дорог, время до цели (фиксированные 1 ч 23 мин).
+     */
+    public synchronized void showExtrasOnly() {
+        if (mBus == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - mExtrasMs < 3000) return;
+        mExtrasMs = now;
+        try {
+            if (EXP_ST1) mSt.invoke(mBus, 1);
+            if (EXP_STATUS2) mSt.invoke(mBus, 2);
+            if (EXP_ST1 || EXP_STATUS2) mSt.invoke(mBus, 3);
+            if (EXP_ROAD || EXP_LATIN) {
+                if (mCurRoad != null)  mCurRoad.invoke(mBus, EXP_LATIN ? "AB" : "ТЕ");
+                if (mNextRoad != null) mNextRoad.invoke(mBus, EXP_LATIN ? "CD" : "СТ");
+            }
+            if (EXP_ETA && mMinutes != null && mHours != null) { mMinutes.invoke(mBus, 23); mHours.invoke(mBus, 1); }
+            if (EXP_TRACE) CanBridge.traceMark("TX-EXTRAS st1=" + EXP_ST1 + " st2=" + EXP_STATUS2 + " road=" + (EXP_ROAD || EXP_LATIN)
+                    + (EXP_LATIN ? "(lat)" : "") + " eta=" + EXP_ETA);
+            status = "опыты без манёвров: отправлено";
+        } catch (Throwable t) { Log.w(TAG, "extras", t); status = "ошибка опытов: " + t; }
+    }
     private boolean mNavOn = false;
 
     /** Есть ли на этом устройстве штатный MeterController (то есть это ГУ). */
@@ -100,13 +132,16 @@ public class HudOut {
             long now = android.os.SystemClock.elapsedRealtime();
             boolean full = !mNavOn || (now - mLastFullMs) >= KEEPALIVE_MS;
             if (full) {
+                if (EXP_ST1 && !mNavOn) mSt.invoke(mBus, 1);       // опыт E: «подключено»
                 if (EXP_STATUS2 && !mNavOn) mSt.invoke(mBus, 2);   // опыт A: при старте 2, затем 3 (как MapProcessor.setMapStatus)
                 mSt.invoke(mBus, 3);             // навигация идёт
                 mRoad.invoke(mBus, 0);
-                if (EXP_ROAD) {                  // опыт B: тестовые названия (до 2 символов: так ограничивает штатный MapBus)
-                    if (mCurRoad != null)  mCurRoad.invoke(mBus, "ТЕ");
-                    if (mNextRoad != null) mNextRoad.invoke(mBus, "СТ");
+                if (EXP_ROAD || EXP_LATIN) {     // опыт B (кириллица) / D (латиница): тестовые названия до 2 символов (ограничение штатного MapBus)
+                    if (mCurRoad != null)  mCurRoad.invoke(mBus, EXP_LATIN ? "AB" : "ТЕ");
+                    if (mNextRoad != null) mNextRoad.invoke(mBus, EXP_LATIN ? "CD" : "СТ");
                 }
+                if (EXP_TRACE) CanBridge.traceMark("TX st1=" + EXP_ST1 + " st2=" + EXP_STATUS2 + " road=" + (EXP_ROAD || EXP_LATIN)
+                        + (EXP_LATIN ? "(lat)" : "") + " eta=" + EXP_ETA + " tbt=" + tbt + " dist=" + distMeters + " dest=" + destMeters);
                 mLastFullMs = now;
                 mLastTbtSent = -1; mLastDistSent = -1; mLastDestSent = -1;
                 mLastUnitSent = -1; mLastDestUnitSent = -1;
