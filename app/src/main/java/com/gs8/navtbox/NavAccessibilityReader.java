@@ -112,6 +112,9 @@ public class NavAccessibilityReader extends AccessibilityService {
         } catch (Throwable ignore) {}
 
         NavParsers.NavManeuver m = NavParsers.fromScreen(texts, descs, pkg, forced);
+        // 3.20+: активное окно должно быть самим навигатором, иначе читаем чужой экран и приписываем его Yango
+        CharSequence rp = root.getPackageName();
+        if (rp == null || !pkg.equals(rp.toString())) m.navigating = false;
         last = m;
         lastMs = System.currentTimeMillis();
         count++;
