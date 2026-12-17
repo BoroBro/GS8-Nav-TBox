@@ -112,7 +112,8 @@ public class OverlayWidget {
     private void build() {
         mRoot = new LinearLayout(mCtx);
         mRoot.setOrientation(LinearLayout.VERTICAL);
-        mRoot.setPadding(dp(6), dp(3), dp(6), dp(3));
+        mRoot.setPadding(dp(10), dp(4), dp(10), dp(4));   // 3.18: шире на ~30%, выше на ~10% относительно 3.17
+        mRoot.setMinimumWidth(dp(110));
 
         mBg = new GradientDrawable();
         mBg.setCornerRadius(dp(9));
@@ -138,8 +139,8 @@ public class OverlayWidget {
         mSig = sig;
         float k = size == 3 ? 1.5f : size == 2 ? 1.2f : 1f;
         mBg.setColor(Color.argb(Math.round(255 * alpha / 100f), 8, 12, 18));
-        mMode.setTextSize(12f * k);
-        mCoord.setTextSize(10f * k); mAcc.setTextSize(10f * k); mSats.setTextSize(10f * k);
+        mMode.setTextSize(13f * k);
+        mCoord.setTextSize(11f * k); mAcc.setTextSize(11f * k); mSats.setTextSize(11f * k);
         boolean min = size == 0;
         mSats.setVisibility(View.GONE);
         mCoord.setVisibility(min || !coord ? View.GONE : View.VISIBLE);
