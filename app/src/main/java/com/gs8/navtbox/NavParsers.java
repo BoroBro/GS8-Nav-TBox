@@ -92,10 +92,12 @@ public final class NavParsers {
     private static void parseYandex(Raw r, NavManeuver m) {
         String dist = firstNonEmpty(r.viewTexts.get("titleView"), r.title);
         String man  = firstNonEmpty(r.viewTexts.get("descriptionView"), r.text);
-        m.navigating = r.hasCustomView || dist != null || man != null;
         m.distMeters = parseDistance(dist);
         m.maneuverText = man == null ? "" : man;
         m.tbt = maneuverToTbt(m.maneuverText);
+        // 3.20+: «ведёт» только если в уведомлении реально есть дистанция или манёвр. Раньше firstNonEmpty
+        // возвращал "" (не null), и ЛЮБОЕ уведомление yandex/maps/navi считалось ведением -> фантомный манёвр.
+        m.navigating = m.distMeters >= 0 || m.tbt != TBT_UNKNOWN;
         m.remaining = nz(r.viewTexts.get("remainingDistanceView"));
         m.eta       = nz(r.viewTexts.get("timeOfArrivalView"));
         m.duration  = nz(r.viewTexts.get("remainingTimeView"));
@@ -103,10 +105,10 @@ public final class NavParsers {
 
     private static void parseGeneric(Raw r, NavManeuver m) {
         // неизвестный навигатор: берём title как дистанцию, text как манёвр — как сможем
-        m.navigating = r.hasCustomView || notEmpty(r.title) || notEmpty(r.text);
         m.distMeters = parseDistance(r.title);
         m.maneuverText = nz(r.text);
         m.tbt = maneuverToTbt(m.maneuverText);
+        m.navigating = m.distMeters >= 0 || m.tbt != TBT_UNKNOWN;
     }
 
     // -------- дистанция: "200 м", "1,2 км", "350 m", "1.2 km" -> метры --------
