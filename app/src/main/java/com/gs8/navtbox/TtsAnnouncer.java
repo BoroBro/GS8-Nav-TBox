@@ -39,6 +39,10 @@ public class TtsAnnouncer {
     private volatile boolean ready = false;
     private String lastKey = "";
     private long   lastSpokeMs = 0;
+    private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** Страховка: если движок не прислал onDone/onError, фокус всё равно отпускаем. */
+    private final Runnable focusTimeout = new Runnable() { @Override public void run() { Dbg.log(TAG, "focus timeout"); abandonFocus(); } };
+    private static final long FOCUS_MAX_MS = 12000;
 
     public void init(final Context ctx) {
         if (tts != null) return;
@@ -63,9 +67,10 @@ public class TtsAnnouncer {
                     status = "движков " + engines + ", рус голос: " + (ruOk ? "да" : "нет");
                     try {
                         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                            @Override public void onStart(String id) {}
-                            @Override public void onDone(String id) { abandonFocus(); }
-                            @Override public void onError(String id) { abandonFocus(); }
+                            @Override public void onStart(String id) { Dbg.log(TAG, "onStart " + id); }
+                            @Override public void onDone(String id) { Dbg.log(TAG, "onDone " + id); abandonFocus(); }
+                            @Override public void onError(String id) { Dbg.log(TAG, "onError " + id); abandonFocus(); }
+                            @Override public void onStop(String id, boolean interrupted) { Dbg.log(TAG, "onStop " + id); abandonFocus(); }
                         });
                     } catch (Throwable ignore) {}
                     ready = true;
@@ -89,7 +94,7 @@ public class TtsAnnouncer {
 
         String key = tbt + "@" + distBucket(distMeters);
         long now = System.currentTimeMillis();
-        if (key.equals(lastKey) && (now - lastSpokeMs) < 20000) return;  // не дублируем
+        if (key.equals(lastKey)) return;  // один раз на (тип манёвра, зона дистанции), без повторов
         lastKey = key; lastSpokeMs = now;
 
         String say;
@@ -109,9 +114,11 @@ public class TtsAnnouncer {
             } else {
                 tts.setAudioAttributes(aa);
             }
-            requestFocus(aa);
-            if (tts.speak(say, TextToSpeech.QUEUE_FLUSH, params, "nav-" + now) != TextToSpeech.SUCCESS) abandonFocus();
-        } catch (Throwable t) { Log.w(TAG, "speak", t); abandonFocus(); }
+            requestFocus(aa);   // фокус берём только на время фразы
+            int r = tts.speak(say, TextToSpeech.QUEUE_FLUSH, params, "nav-" + now);
+            Dbg.log(TAG, "speak '" + say + "' ch=" + channel + " ru=" + ruOk + " -> " + (r == TextToSpeech.SUCCESS ? "OK" : "ERR " + r));
+            if (r != TextToSpeech.SUCCESS) abandonFocus();
+        } catch (Throwable t) { Log.w(TAG, "speak", t); Dbg.log(TAG, "speak exc " + t); abandonFocus(); }
     }
 
     private static AudioAttributes attrs() {
@@ -138,18 +145,21 @@ public class TtsAnnouncer {
         try {
             focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(aa).setWillPauseWhenDucked(false).build();
-            am.requestAudioFocus(focusReq);
+            int fr = am.requestAudioFocus(focusReq);
+            Dbg.log(TAG, "focus request -> " + fr);
+            h.removeCallbacks(focusTimeout); h.postDelayed(focusTimeout, FOCUS_MAX_MS);
         } catch (Throwable t) { Log.w(TAG, "focus", t); focusReq = null; }
     }
 
     private void abandonFocus() {
+        h.removeCallbacks(focusTimeout);
         AudioFocusRequest r = focusReq; focusReq = null;
         if (r == null || am == null) return;
         try { am.abandonAudioFocusRequest(r); } catch (Throwable ignore) {}
     }
 
     public void shutdown() {
-        ready = false;
+        ready = false; lastKey = "";
         abandonFocus();
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignore) {} tts = null; }
     }
