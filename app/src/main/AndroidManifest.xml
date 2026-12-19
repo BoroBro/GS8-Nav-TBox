@@ -24,16 +24,12 @@
         tools:ignore="MockLocation,ProtectedPermissions" />
 
 
-    <!-- HUR 4.0.0 рассылает манёвры так:
-           sendBroadcast(intent, "com.andrerinas.headunitrevived.permission.NAVIGATION_UPDATE")
-         но в своём манифесте объявляет разрешение под СТАРЫМ именем пакета
-         (...openheadunit.permission.NAVIGATION_UPDATE). Имя из кода не объявлено
-         ни одним приложением, поэтому броадкаст не доходит ни до кого.
-         Объявляем его сами — тогда система выдаёт его нам, и приёмник проходит проверку.
-         Проверено на устройстве: pm list permissions знает только openheadunit-вариант. -->
-    <permission
-        android:name="com.andrerinas.headunitrevived.permission.NAVIGATION_UPDATE"
-        android:protectionLevel="normal" />
+    <!-- HUR/OHU рассылает манёвры sendBroadcast(intent, "...permission.NAVIGATION_UPDATE"):
+         получатель обязан держать это право. Само право определяет HUR/OHU, поэтому мы его
+         НЕ объявляем (раньше объявляли сами, из-за этого после установки OHU получали
+         INSTALL_FAILED_DUPLICATE_PERMISSION). Только запрашиваем: если приложение с таким
+         правом стоит, система выдаст его нам; если нет, запрос безвреден. Приёмник нужен
+         лишь для диагностики. -->
     <uses-permission android:name="com.andrerinas.headunitrevived.permission.NAVIGATION_UPDATE" />
     <uses-permission android:name="com.andrerinas.openheadunit.permission.NAVIGATION_UPDATE" />
 
