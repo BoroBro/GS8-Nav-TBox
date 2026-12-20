@@ -72,6 +72,9 @@ public class BridgeService extends Service {
     // Опыты ГУ: дистанция по метру в ближнем режиме; скорость наружу «как на приборке» (путь всегда по реальной скорости)
     public static final String K_X_NEAR1M = "x_near1m", K_X_ICMSPD = "x_icmspd";
     public static volatile boolean X_NEAR1M = false, X_ICMSPD = false;
+    /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
+    public static final String K_CAN_ON_BOX = "can_on_box";
+    public static volatile boolean CAN_ON_BOX = true;
     public static volatile boolean X_HIDEGNSS = false;
     private long mHookCfgRt = 0;
     private float mLastGoodBrg = -1f; private long mLastGoodBrgRt = 0;
@@ -155,6 +158,8 @@ public class BridgeService extends Service {
 
     // состояние для UI
     public static volatile boolean RUNNING = false;
+    /** v3.21: экран NavTBox открыт на ГУ — держим свой GNSS (статус и скорость) даже при всех выключенных переключателях. */
+    public static volatile boolean UI_KEEP = false;
     public static volatile boolean SRC_ON = false, SINK_ON = false;
     public static final String ACT_HOOK_ALIVE = "com.gs8.navtbox.HOOK_ALIVE";
     public static volatile long HOOK_SEEN_MS = 0;   // когда в последний раз хук внутри Yango подал признак жизни
@@ -380,6 +385,7 @@ public class BridgeService extends Service {
         X_FULLHYB = mPrefs.getBoolean(K_X_FULLHYB, false); X_GMSPING = mPrefs.getBoolean(K_X_GMSPING, false);
         X_NETFULL = mPrefs.getBoolean(K_X_NETFULL, false);
         X_HIDEGNSS = mPrefs.getBoolean(K_X_HIDEGNSS, false);
+        CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
         sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
@@ -408,7 +414,7 @@ public class BridgeService extends Service {
     private void apply() {
         final boolean gu = HudOut.hasMeter(this);
         RemoteCfg.start(this, mPrefs, gu, new Runnable() { public void run() { reloadFromRemote(); } });
-        if (!SRC_ON && !SINK_ON && !OVERLAY_ON && !SCREEN_ON && !RemoteCfg.wantRun(mPrefs, gu)) { stopAll(); stopSelf(); RUNNING = false; return; }
+        if (!UI_KEEP && !SRC_ON && !SINK_ON && !OVERLAY_ON && !SCREEN_ON && !RemoteCfg.wantRun(mPrefs, gu)) { stopAll(); stopSelf(); RUNNING = false; return; }
         acquireLocks();
         startGnss();                         // нужен и источнику (отдаём), и приёмнику (запасной GPS «тёплый»)
         if (SINK_ON) startSink(); else stopSink();
@@ -903,6 +909,11 @@ public class BridgeService extends Service {
 
         if (preferHU) { mUpCnt++; mDownCnt = 0; } else { mDownCnt++; mUpCnt = 0; }
 
+        // Скорость с машины на боксе: ГУ как источник координат негоден, но скорость CAN идёт — держим mock
+        // и подаём координаты бокса со скоростью машины (иначе Yango берёт доплеровскую скорость слабого GNSS бокса).
+        final boolean boxCan = CAN_ON_BOX && canSpeedFresh() && (now - mLastOwnFixRtMs) < staleMs();
+        final boolean keepMock = X_FULLHYB || boxCan;
+
         if (!MOCK_ACTIVE && preferHU && mUpCnt >= UP_STREAK) {
             setMock(true);
             REASON_AT = System.currentTimeMillis();
@@ -911,7 +922,7 @@ public class BridgeService extends Service {
                                    : "MOCK не включился: " + MOCK_ERR);
             jr(REASON);
             notifyUpdate();
-        } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= downStreak() && !MOCK_STICKY && !X_FULLHYB) {
+        } else if (MOCK_ACTIVE && !preferHU && mDownCnt >= downStreak() && !MOCK_STICKY && !keepMock) {
             setMock(false);
             REASON_AT = System.currentTimeMillis();
             REASON = !fresh ? "фид ГУ пропал -> PASS (свой GPS), ждём ГУ"
@@ -920,8 +931,14 @@ public class BridgeService extends Service {
             jr(REASON);
             notifyUpdate();
         }
-        // Опыт FULLHYB: при плохом ГУ mock не снимаем, подаём координаты бокса + скорость CAN во все mock-провайдеры
-        if (X_FULLHYB && MOCK_ACTIVE) {
+        // Из режима PASS: ГУ плох, но скорость CAN свежая и бокс имеет фикс -> включаем mock с координатами бокса
+        if (!MOCK_ACTIVE && !preferHU && boxCan && mDownCnt >= downStreak()) {
+            setMock(true);
+            if (MOCK_ACTIVE) { mBoxFeed = true; REASON_AT = System.currentTimeMillis();
+                REASON = "ГУ плох -> mock: координаты бокса + скорость машины (CAN)"; jr(REASON); notifyUpdate(); }
+        }
+        // FULLHYB / «скорость с машины на боксе»: при плохом ГУ mock не снимаем, подаём координаты бокса + скорость CAN во все mock-провайдеры
+        if (keepMock && MOCK_ACTIVE) {
             if (!preferHU && mDownCnt >= downStreak()) {
                 if (!mBoxFeed) { mBoxFeed = true; REASON = "ГУ плох -> mock остаётся, координаты бокса + скорость CAN"; jr(REASON); notifyUpdate(); }
             } else if (preferHU && mBoxFeed) { mBoxFeed = false; jr("ГУ снова годен -> координаты ГУ"); }

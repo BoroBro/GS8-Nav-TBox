@@ -875,6 +875,11 @@ public class MainActivity extends Activity {
 
         if (!mGu) {
             gap(leftCol);
+            LinearLayout cs = ui.group("Скорость с машины на боксе");
+            ui.row(cs, "Скорость с машины при откате на бокс", "Если координаты ГУ негодны, а скорость CAN идёт, навигатор получает координаты бокса со скоростью машины (а не доплер слабого GNSS бокса). Выключите, чтобы брать скорость бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_CAN_ON_BOX, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_CAN_ON_BOX, v).apply(); BridgeService.CAN_ON_BOX = v; apply(); return true; }}));
+            leftCol.addView(cs);
+            gap(leftCol);
             LinearLayout xs = ui.group("Скорость в Yango: опыты");
             xs.addView(ui.text("Включайте по одному-двум и ездите. Всё выключено по умолчанию, не требует отладки. Журнал переключений: вкладка отладки.", 16, ui.warn, false));
             xRow(xs, "Терпеливый арбитр", "ГУ считается годным дольше: пакеты до 8 с, точность до 40 м, от 3 спутников, откат после 8 проверок", BridgeService.K_X_PATIENT);
@@ -1020,8 +1025,23 @@ public class MainActivity extends Activity {
         render();
     }
 
-    @Override protected void onResume() { super.onResume(); mUi.post(mTick); }
-    @Override protected void onPause()  { super.onPause();  mUi.removeCallbacks(mTick); }
+    // v3.21: на ГУ, пока экран открыт, служба держит свой GNSS, чтобы «Статус GNSS» и скорость жили при выключенном мосте.
+    // При уходе с экрана служба сама остановится, если больше ничего не включено.
+    private void pokeService() {
+        Intent i = new Intent(this, BridgeService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i); else startService(i);
+        } catch (Exception ignore) {}
+    }
+
+    @Override protected void onResume() {
+        super.onResume(); mUi.post(mTick);
+        if (mGu && !BridgeService.UI_KEEP) { BridgeService.UI_KEEP = true; pokeService(); }
+    }
+    @Override protected void onPause()  {
+        super.onPause();  mUi.removeCallbacks(mTick);
+        if (mGu && BridgeService.UI_KEEP) { BridgeService.UI_KEEP = false; if (BridgeService.RUNNING) pokeService(); }
+    }
 
     private boolean hookAlive() {
         long t = BridgeService.HOOK_SEEN_MS;
@@ -1119,7 +1139,7 @@ public class MainActivity extends Activity {
         }
         // 2 скорость
         float spd = mGu ? BridgeService.EFF_SPD : (car ? BridgeService.CAR_SPD : BridgeService.EFF_SPD);
-        String canNote = mGu && "AUTO_CAN".equals(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")) ? "берём с машины (CAN)" : "по GPS";
+        String canNote = mGu ? "по GPS ГУ" + ("AUTO_CAN".equals(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")) ? " · на бокс уходит CAN" : "") : "по GPS";
         ui.setStat(mCards[2], spd >= 0 ? Ui.OK : Ui.OFF, spd >= 0 ? String.format(Locale.US, "%.0f", spd * 3.6f) : "—", "км/ч", canNote);
         // 3 HUD
         if (mGu) {
