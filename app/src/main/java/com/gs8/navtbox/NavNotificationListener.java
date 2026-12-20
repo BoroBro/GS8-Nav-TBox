@@ -60,6 +60,7 @@ public class NavNotificationListener extends NotificationListenerService {
         Notification n = sbn.getNotification();
         if (n != null && isNav(sbn.getPackageName(), n.category) && last != null) {
             last.navigating = false;
+            lastMs = 0;   // уведомление убрано: источник не должен считаться свежим
         }
     }
 
