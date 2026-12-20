@@ -1,0 +1,68 @@
+package com.gs8.navtbox;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class NmeaBridgeTest {
+    @Test public void formatMatchesDaemonContract() {
+        // lat,lon,speed_ms,bearing_deg,acc_m,sats,utc_ms (формат gpsbridge)
+        assertEquals("55.713193,37.569620,0.96,93.0,2.0,16,1766272000000",
+            NmeaBridge.format(55.713193, 37.569620, 0.96f, 93f, 2f, 16, 1766272000000L));
+    }
+
+    @Test public void formatUsesDotAndClampsNegativeSpeed() {
+        java.util.Locale old = java.util.Locale.getDefault();
+        try {
+            java.util.Locale.setDefault(new java.util.Locale("ru", "RU"));
+            String s = NmeaBridge.format(-1.5, 2.25, -3f, 10f, 5f, 8, 1L);
+            assertFalse(s, s.contains(" "));
+            assertEquals("-1.500000,2.250000,0.00,10.0,5.0,8,1", s);
+        } finally { java.util.Locale.setDefault(old); }
+    }
+
+    @Test public void gateAcceptsFreshAccurateFix() {
+        assertTrue(NmeaBridge.eligible(0, 2f, 16));
+        assertTrue(NmeaBridge.eligible(2999, 25f, 4));
+        assertNull(NmeaBridge.reject(500, 5f, 10));
+    }
+
+    @Test public void gateRejectsStaleInaccurateOrFewSats() {
+        assertFalse(NmeaBridge.eligible(3000, 5f, 10));      // устарел
+        assertFalse(NmeaBridge.eligible(-1, 5f, 10));        // не было данных
+        assertFalse(NmeaBridge.eligible(100, 25.1f, 10));    // неточный
+        assertFalse(NmeaBridge.eligible(100, 0f, 10));       // точность неизвестна
+        assertFalse(NmeaBridge.eligible(100, 5f, 3));        // мало спутников
+        assertFalse(NmeaBridge.eligible(100, 5f, -1));       // число спутников неизвестно
+        assertNotNull(NmeaBridge.reject(5000, 5f, 10));
+    }
+
+    @Test public void disabledSendsNothing() {
+        NmeaBridge b = new NmeaBridge();
+        long before = NmeaBridge.sent;
+        assertFalse(b.tick(false, 55, 37, 1, 0, 2, 12, 100, 1000, 1000));
+        assertEquals(before, NmeaBridge.sent);
+        assertFalse(b.tick(true, 55, 37, 1, 0, 2, 12, 5000, 1000, 1000)); // устарел
+        assertEquals(before, NmeaBridge.sent);
+    }
+
+    @Test public void sendsDatagramToLoopback() throws Exception {
+        java.net.DatagramSocket rx;
+        try { rx = new java.net.DatagramSocket(NmeaBridge.PORT, java.net.InetAddress.getByName("127.0.0.1")); }
+        catch (java.net.SocketException e) { return; }   // порт занят на CI: пропускаем
+        try {
+            rx.setSoTimeout(2000);
+            NmeaBridge b = new NmeaBridge();
+            assertTrue(b.tick(true, 55.5, 37.5, 3f, 90f, 4f, 9, 200, 1000, 1700000000000L));
+            java.net.DatagramPacket p = new java.net.DatagramPacket(new byte[128], 128);
+            rx.receive(p);
+            assertEquals("55.500000,37.500000,3.00,90.0,4.0,9,1699999999800",
+                new String(p.getData(), 0, p.getLength(), "US-ASCII"));
+            b.close();
+        } finally { rx.close(); }
+    }
+}

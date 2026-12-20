@@ -74,6 +74,10 @@ public class BridgeService extends Service {
     public static volatile boolean X_NEAR1M = false, X_ICMSPD = false;
     /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
     public static final String K_CAN_ON_BOX = "can_on_box";
+    /** Бокс, экспериментально: слать фикс ГУ по UDP 127.0.0.1:50506 демону gpsbridge (мост в x7_gps). По умолчанию выключено. */
+    public static final String K_NMEA_BRIDGE = "nmea_bridge";
+    public static volatile boolean NMEA_BRIDGE = false;
+    private final NmeaBridge mNmea = new NmeaBridge();
     public static volatile boolean CAN_ON_BOX = true;
     public static volatile boolean X_HIDEGNSS = false;
     private long mHookCfgRt = 0;
@@ -386,6 +390,7 @@ public class BridgeService extends Service {
         X_NETFULL = mPrefs.getBoolean(K_X_NETFULL, false);
         X_HIDEGNSS = mPrefs.getBoolean(K_X_HIDEGNSS, false);
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
+        NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
         sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
@@ -862,8 +867,19 @@ public class BridgeService extends Service {
     private final Runnable mEval = new Runnable() { public void run() {
         if (!mSinkRun) return;
         evaluate();
+        nmeaTick();
         mH.postDelayed(this, EVAL_MS);
     }};
+
+    /** Мост NMEA (экспериментально): раз в секунду отдаём последний фикс ГУ демону на боксе. */
+    private void nmeaTick() {
+        Location l = mCarLoc;
+        long now = SystemClock.elapsedRealtime();
+        long age = (LAST_PKT_MS == 0 || l == null) ? -1 : now - LAST_PKT_MS;
+        if (l == null) { mNmea.tick(NMEA_BRIDGE, 0, 0, 0, 0, 0, 0, -1, now, System.currentTimeMillis()); return; }
+        mNmea.tick(NMEA_BRIDGE, l.getLatitude(), l.getLongitude(), CAR_SPD, l.getBearing(), CAR_ACC, CAR_SATS,
+                age, now, System.currentTimeMillis());
+    }
 
     private void evaluate() {
         long now = SystemClock.elapsedRealtime();

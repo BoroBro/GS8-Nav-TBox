@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
     private Ui.Toggle mDebugToggle;
     // Отладка
     private LinearLayout mDebugBody;
-    private TextView mStatus, mDebugOffNote;
+    private TextView mStatus, mDebugOffNote, mNmeaStatus;
 
     private final Runnable mTick = new Runnable() { public void run() { render(); mUi.postDelayed(this, 1000); } };
 
@@ -880,6 +880,14 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putBoolean(BridgeService.K_CAN_ON_BOX, v).apply(); BridgeService.CAN_ON_BOX = v; apply(); return true; }}));
             leftCol.addView(cs);
             gap(leftCol);
+            LinearLayout nb = ui.group("Мост NMEA (экспериментально)");
+            nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
+            ui.row(nb, "Слать фикс ГУ демону gpsbridge", "Статус ниже обновляется на этой вкладке", ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_BRIDGE, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_NMEA_BRIDGE, v).apply(); BridgeService.NMEA_BRIDGE = v; apply(); return true; }}));
+            mNmeaStatus = ui.text(nmeaStatusLine(), 16, ui.warn, false);
+            nb.addView(mNmeaStatus);
+            leftCol.addView(nb);
+            gap(leftCol);
             LinearLayout xs = ui.group("Скорость в Yango: опыты");
             xs.addView(ui.text("Включайте по одному-двум и ездите. Всё выключено по умолчанию, не требует отладки. Журнал переключений: вкладка отладки.", 16, ui.warn, false));
             xRow(xs, "Терпеливый арбитр", "ГУ считается годным дольше: пакеты до 8 с, точность до 40 м, от 3 спутников, откат после 8 проверок", BridgeService.K_X_PATIENT);
@@ -1076,11 +1084,18 @@ public class MainActivity extends Activity {
             }
             renderCfgState();
         } else renderRemote();
+        if (mNmeaStatus != null && mPage == PAGE_DEBUG) mNmeaStatus.setText(nmeaStatusLine());
         if (mPage == PAGE_STATUS) renderStatus();
         if (mPage == PAGE_SETTINGS) renderChecklist();
         if (mPage == PAGE_DEBUG) {
             if (dbgOn) mStatus.setText(buildLog());
         }
+    }
+
+    private String nmeaStatusLine() {
+        long last = NmeaBridge.lastSentRt;
+        return "Мост NMEA: " + NmeaBridge.state + " · отправлено " + NmeaBridge.sent
+            + (last > 0 ? " · последняя " + fmtAge(SystemClock.elapsedRealtime() - last) : "");
     }
 
     private void renderStatus() {
