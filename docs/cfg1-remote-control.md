@@ -11,7 +11,7 @@ UDP, порт 50510 (на обеих сторонах), текст: `CFG1,TYPE,i
 - бокс → ГУ `GET` — запросить снимок; ГУ → бокс `SNAP`, body `схема|версия|ревизия|k=v;k=v`.
 - бокс → ГУ `SET`, body `baseRev|k=v;k=v`; ГУ → бокс `ACK`, body `ok|denied|conflict|ревизия|отклонённые k:причина|снимок`.
 
-Набор ключей и диапазоны: `CfgSchema` (hud_out, tts_on, finish_hold_s, speed_source, hud_dist_ofs, near_on, near_thr_m, near_coef_pct).
+Набор ключей и диапазоны: `CfgSchema.ALL` (актуальный список и правило поддержки: `docs/settings-registry.md`).
 Значения проверяются на ГУ по диапазонам (защита от мусора, не от злоумышленника).
 Не управляются удалённо: источник GPS, IP, CAN-тесты, отладка.
 
