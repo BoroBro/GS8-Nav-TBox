@@ -702,6 +702,8 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putBoolean(BridgeService.K_X_NEAR1M, v).apply(); BridgeService.X_NEAR1M = v; apply(); return true; }}));
             ui.row(g, "Скорость наружу как на приборке", "Скорость в Yango и Стрелку считается по таблице приборки (выше реальной). Путь до манёвра всегда по реальной скорости CAN", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
+            ui.row(g, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз (стоим: разница от 3 м, едем: от 8 м, держится 0,7 с). Вверх не растёт", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPDN, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_X_SNAPDN, v).apply(); BridgeService.X_SNAPDN = v; apply(); return true; }}));
             mGuLock.add(g);
             left.addView(g); gap(left);
         }
