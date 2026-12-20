@@ -89,6 +89,18 @@ public class ScreenNavReader {
     }
 
     private static long effectiveIntervalMs() {
+        long base = baseIntervalMs();
+        if (!BridgeService.X_FASTSCAN) return base;
+        // Опыт x_fastscan: у манёвра чаще. <=250 м — без паузы (темп задаёт сам screencap), и на светофоре не реже 1 с:
+        // на стоянке Yango выравнивается по GPS, а 3 с паузы задерживали подтяжку дистанции.
+        NavParsers.NavManeuver m = last;
+        if (m != null && m.distMeters >= 0 && m.distMeters <= 250 && base < INTERVAL_NO_ROUTE_MS) {
+            return base >= INTERVAL_STOPPED_MS ? 1000 : 150;
+        }
+        return base;
+    }
+
+    private static long baseIntervalMs() {
         long now = SystemClock.elapsedRealtime();
         long nowWall = System.currentTimeMillis();
 
