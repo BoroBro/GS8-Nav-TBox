@@ -46,6 +46,63 @@ public final class CfgSchema {
         new Def(BridgeService.K_NEAR_ZERO_S, G_NEAR, "Сколько держать «0 м» после манёвра", "потом HUD гаснет до нового манёвра", I, 0, 0, 0,
             new int[]{2, 3, 5, 7, 10}, null, new String[]{"2 с", "3 с", "5 с", "7 с", "10 с"}, "5", false),
         new Def(BridgeService.K_NEAR_COEF, G_NEAR, "Коэффициент пути", "%, −6: считать на 6 % меньше пройденного", I, -30, 30, 1, null, null, null, "0", false),
+        new Def(BridgeService.K_X_NEAR1M, G_NEAR, "Дистанция до манёвра по метру", "В ближнем режиме HUD уменьшается на 1 м, а не на 10 м", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_X_ICMSPD, G_NEAR, "Скорость наружу как на приборке", "Скорость в Yango и Стрелке по таблице приборки", B, 0, 0, 0, null, null, null, "0", false),
+    };
+
+    /**
+     * Реестр настроек, которые удалённо НЕ управляются (осознанно). Вместе с {@link #ALL} это полный список ключей
+     * SharedPreferences приложения: тест SettingsRegistryTest ломает сборку, если в коде появился ключ K_*,
+     * которого нет ни там, ни там. Новая настройка ГУ → либо строка в ALL (бокс сам нарисует её и ГУ сам проверит),
+     * либо строка здесь с причиной. См. docs/settings-registry.md.
+     */
+    public static final String[][] LOCAL = {
+        // ключ, где живёт (GU/BOX/BOTH), почему не управляется с бокса
+        {BridgeService.K_SRC, "GU", "критично: роль источника GPS, меняется только на ГУ"},
+        {BridgeService.K_SINK, "BOX", "роль бокса, у бокса своя"},
+        {BridgeService.K_PEER, "BOTH", "IP пира: локальная сеть, при ошибке связь пропадёт"},
+        {BridgeService.K_SRC_MODE, "BOX", "режим подмены координат, настройка бокса"},
+        {BridgeService.K_ARB_MODE, "BOX", "арбитр координат, настройка бокса"},
+        {BridgeService.K_SMOOTH, "BOX", "устарело: заменено smooth_lvl"},
+        {BridgeService.K_SMOOTH_LVL, "BOX", "плавное движение, настройка бокса"},
+        {BridgeService.K_MOCK_STICKY, "BOX", "подмена координат, настройка бокса"},
+        {BridgeService.K_SPD_CORR, "BOX", "поправка скорости на боксе"},
+        {BridgeService.K_NAV_PROFILE, "BOX", "чтение навигатора, на боксе"},
+        {BridgeService.K_SCREEN, "BOX", "CV по скриншоту, на боксе (нужен root)"},
+        {BridgeService.K_SCAP, "BOTH", "диагностика, только при отладке"},
+        {BridgeService.K_DEBUG, "BOTH", "отладка: на ходу блокируется, удалённо не включаем"},
+        {BridgeService.K_DEBUG_UNTIL, "BOTH", "таймер автоотключения отладки"},
+        {BridgeService.K_OFFSET, "BOX", "тест сдвига координат (отладка)"},
+        {BridgeService.K_HOST, "BOX", "эксперимент Yango-как-приложение (отладка)"},
+        {BridgeService.K_X_PATIENT, "BOX", "опыт «Скорость в Yango»"},
+        {BridgeService.K_X_HOLD, "BOX", "опыт «Скорость в Yango»"},
+        {BridgeService.K_X_FULLHYB, "BOX", "опыт «Скорость в Yango»"},
+        {BridgeService.K_X_GMSPING, "BOX", "опыт «Скорость в Yango»"},
+        {BridgeService.K_X_NETFULL, "BOX", "опыт «Скорость в Yango»"},
+        {BridgeService.K_X_HIDEGNSS, "BOX", "опыт «Скорость в Yango»"},
+        {BridgeService.K_CAN_ON_BOX, "BOX", "скорость CAN при откате на бокс, настройка бокса"},
+        {BridgeService.K_EXP_ST2, "GU", "опыт приборки (только отладка)"},
+        {BridgeService.K_EXP_ROAD, "GU", "опыт приборки (только отладка)"},
+        {BridgeService.K_EXP_ETA, "GU", "опыт приборки (только отладка)"},
+        {BridgeService.K_EXP_LAT, "GU", "опыт приборки (только отладка)"},
+        {BridgeService.K_EXP_ST1, "GU", "опыт приборки (только отладка)"},
+        {BridgeService.K_EXP_TRACE, "GU", "опыт приборки (только отладка)"},
+        {BridgeService.K_OVERLAY, "BOTH", "виджет: нужно системное разрешение на ГУ, не включить удалённо (кандидат на перенос в ALL)"},
+        {BridgeService.K_OVL_X, "BOTH", "положение виджета (служебное)"},
+        {BridgeService.K_OVL_Y, "BOTH", "положение виджета (служебное)"},
+        {BridgeService.K_OVL_SIZE, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
+        {BridgeService.K_OVL_ALPHA, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
+        {BridgeService.K_OVL_COORD, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
+        {BridgeService.K_OVL_SATS, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
+        {BridgeService.K_THEME, "BOTH", "тема интерфейса, у каждого устройства своя"},
+        // служебное самого канала CFG1
+        {RemoteCfg.K_REMOTE_ON, "GU", "сам переключатель «Управлять с бокса»"},
+        {RemoteCfg.K_BOX_USE, "BOX", "служебное канала CFG1"},
+        {RemoteCfg.K_REV, "GU", "служебное канала CFG1"},
+        {RemoteCfg.K_SNAP, "BOX", "служебное канала CFG1"},
+        {RemoteCfg.K_CACHE, "BOX", "служебное канала CFG1"},
+        {RemoteCfg.K_QUEUE, "BOX", "служебное канала CFG1"},
+        {RemoteCfg.K_QUEUE_TS, "BOX", "служебное канала CFG1"},
     };
 
     public static Def find(String key) {

@@ -42,4 +42,5 @@ dependencies {
     implementation 'androidx.car.app:app:1.4.0'
     compileOnly project(':xposed-stub')
     implementation 'com.google.android.gms:play-services-location:21.3.0'
+    testImplementation 'junit:junit:4.13.2'
 }

@@ -16,6 +16,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Unit tests (реестр настроек CFG1)
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
       - name: Build release APK
         run: gradle assembleRelease --no-daemon --stacktrace
       - name: Prepare versioned APK
