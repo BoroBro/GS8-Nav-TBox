@@ -875,6 +875,11 @@ public class MainActivity extends Activity {
 
         if (!mGu) {
             gap(leftCol);
+            LinearLayout cs = ui.group("Скорость с машины на боксе");
+            ui.row(cs, "Скорость с машины при откате на бокс", "Если координаты ГУ негодны, а скорость CAN идёт, навигатор получает координаты бокса со скоростью машины (а не доплер слабого GNSS бокса). Выключите, чтобы брать скорость бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_CAN_ON_BOX, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_CAN_ON_BOX, v).apply(); BridgeService.CAN_ON_BOX = v; apply(); return true; }}));
+            leftCol.addView(cs);
+            gap(leftCol);
             LinearLayout xs = ui.group("Скорость в Yango: опыты");
             xs.addView(ui.text("Включайте по одному-двум и ездите. Всё выключено по умолчанию, не требует отладки. Журнал переключений: вкладка отладки.", 16, ui.warn, false));
             xRow(xs, "Терпеливый арбитр", "ГУ считается годным дольше: пакеты до 8 с, точность до 40 м, от 3 спутников, откат после 8 проверок", BridgeService.K_X_PATIENT);
