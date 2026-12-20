@@ -155,6 +155,8 @@ public class BridgeService extends Service {
 
     // состояние для UI
     public static volatile boolean RUNNING = false;
+    /** v3.21: экран NavTBox открыт на ГУ — держим свой GNSS (статус и скорость) даже при всех выключенных переключателях. */
+    public static volatile boolean UI_KEEP = false;
     public static volatile boolean SRC_ON = false, SINK_ON = false;
     public static final String ACT_HOOK_ALIVE = "com.gs8.navtbox.HOOK_ALIVE";
     public static volatile long HOOK_SEEN_MS = 0;   // когда в последний раз хук внутри Yango подал признак жизни
@@ -408,7 +410,7 @@ public class BridgeService extends Service {
     private void apply() {
         final boolean gu = HudOut.hasMeter(this);
         RemoteCfg.start(this, mPrefs, gu, new Runnable() { public void run() { reloadFromRemote(); } });
-        if (!SRC_ON && !SINK_ON && !OVERLAY_ON && !SCREEN_ON && !RemoteCfg.wantRun(mPrefs, gu)) { stopAll(); stopSelf(); RUNNING = false; return; }
+        if (!UI_KEEP && !SRC_ON && !SINK_ON && !OVERLAY_ON && !SCREEN_ON && !RemoteCfg.wantRun(mPrefs, gu)) { stopAll(); stopSelf(); RUNNING = false; return; }
         acquireLocks();
         startGnss();                         // нужен и источнику (отдаём), и приёмнику (запасной GPS «тёплый»)
         if (SINK_ON) startSink(); else stopSink();
