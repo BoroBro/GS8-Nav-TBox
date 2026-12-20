@@ -178,7 +178,7 @@ public class YangoHost {
 
     private final INavigationHost.Stub mNavHost = new INavigationHost.Stub() {
         @Override public void navigationStarted() { navStarted = true; state = "навигация началась"; Dbg.log(TAG, "navigationStarted"); }
-        @Override public void navigationEnded() { navStarted = false; state = "навигация завершена"; Dbg.log(TAG, "navigationEnded"); }
+        @Override public void navigationEnded() { navStarted = false; lastManeuver = null; lastManeuverMs = 0; state = "навигация завершена"; Dbg.log(TAG, "navigationEnded"); }
         @Override public void updateTrip(Bundleable trip) {
             tripCount++;
             try {
@@ -258,6 +258,8 @@ public class YangoHost {
             long secs = de.get(0).getRemainingTimeSeconds();
             if (secs > 0) m.duration = (secs / 60) + " мин";
         }
+        // Trip без шагов и без дистанции (маршрут закончен / загрузка) — не манёвр
+        if (m.tbt == NavParsers.TBT_UNKNOWN && m.distMeters < 0) { lastManeuver = null; lastManeuverMs = 0; return; }
         lastManeuver = m; lastManeuverMs = System.currentTimeMillis();
         try { BridgeService b = BridgeService.INSTANCE; if (b != null) b.pushNavNow(); } catch (Throwable ignore) {}
     }
