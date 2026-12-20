@@ -1025,8 +1025,23 @@ public class MainActivity extends Activity {
         render();
     }
 
-    @Override protected void onResume() { super.onResume(); mUi.post(mTick); }
-    @Override protected void onPause()  { super.onPause();  mUi.removeCallbacks(mTick); }
+    // v3.21: на ГУ, пока экран открыт, служба держит свой GNSS, чтобы «Статус GNSS» и скорость жили при выключенном мосте.
+    // При уходе с экрана служба сама остановится, если больше ничего не включено.
+    private void pokeService() {
+        Intent i = new Intent(this, BridgeService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i); else startService(i);
+        } catch (Exception ignore) {}
+    }
+
+    @Override protected void onResume() {
+        super.onResume(); mUi.post(mTick);
+        if (mGu && !BridgeService.UI_KEEP) { BridgeService.UI_KEEP = true; pokeService(); }
+    }
+    @Override protected void onPause()  {
+        super.onPause();  mUi.removeCallbacks(mTick);
+        if (mGu && BridgeService.UI_KEEP) { BridgeService.UI_KEEP = false; if (BridgeService.RUNNING) pokeService(); }
+    }
 
     private boolean hookAlive() {
         long t = BridgeService.HOOK_SEEN_MS;
@@ -1124,7 +1139,7 @@ public class MainActivity extends Activity {
         }
         // 2 скорость
         float spd = mGu ? BridgeService.EFF_SPD : (car ? BridgeService.CAR_SPD : BridgeService.EFF_SPD);
-        String canNote = mGu && "AUTO_CAN".equals(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")) ? "берём с машины (CAN)" : "по GPS";
+        String canNote = mGu ? "по GPS ГУ" + ("AUTO_CAN".equals(mPrefs.getString(BridgeService.K_SPEED_SOURCE, "GPS")) ? " · на бокс уходит CAN" : "") : "по GPS";
         ui.setStat(mCards[2], spd >= 0 ? Ui.OK : Ui.OFF, spd >= 0 ? String.format(Locale.US, "%.0f", spd * 3.6f) : "—", "км/ч", canNote);
         // 3 HUD
         if (mGu) {
