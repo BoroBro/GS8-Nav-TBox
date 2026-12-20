@@ -49,7 +49,6 @@ public final class CfgSchema {
         new Def(BridgeService.K_X_NEAR1M, G_NEAR, "Дистанция до манёвра по метру", "В ближнем режиме HUD уменьшается на 1 м, а не на 10 м", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_X_ICMSPD, G_NEAR, "Скорость наружу как на приборке", "Скорость в Yango и Стрелке по таблице приборки", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_X_SNAPDN, G_NEAR, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз", B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_X_FASTSCAN, G_NEAR, "Чаще снимать экран у манёвра (опыт)", "≤250 м: снимок без паузы, на стоянке не реже 1 с", B, 0, 0, 0, null, null, null, "0", false),
     };
 
     /**

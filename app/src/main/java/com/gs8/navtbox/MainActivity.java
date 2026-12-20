@@ -704,8 +704,6 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
             ui.row(g, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз (стоим: разница от 3 м, едем: от 8 м, держится 0,7 с). Вверх не растёт", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPDN, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_SNAPDN, v).apply(); BridgeService.X_SNAPDN = v; apply(); return true; }}));
-            ui.row(g, "Чаще снимать экран у манёвра (опыт)", "Когда до манёвра ≤250 м: снимок без паузы (темп задаёт screencap), на стоянке не реже 1 с вместо 3 с. Больше нагрузка и нагрев бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_FASTSCAN, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_X_FASTSCAN, v).apply(); BridgeService.X_FASTSCAN = v; apply(); return true; }}));
             mGuLock.add(g);
             left.addView(g); gap(left);
         }

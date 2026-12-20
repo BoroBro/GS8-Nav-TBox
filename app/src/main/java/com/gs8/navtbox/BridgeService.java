@@ -74,8 +74,6 @@ public class BridgeService extends Service {
     public static volatile boolean X_NEAR1M = false, X_ICMSPD = false;
     public static final String K_X_SNAPDN = "x_snapdn";   // опыт: в ближнем режиме подтягивать нашу дистанцию вниз к Yango
     public static volatile boolean X_SNAPDN = false;
-    public static final String K_X_FASTSCAN = "x_fastscan";   // опыт: чаще снимать экран Yango у манёвра
-    public static volatile boolean X_FASTSCAN = false;
     /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
     public static final String K_CAN_ON_BOX = "can_on_box";
     /** Бокс, экспериментально: слать фикс ГУ по UDP 127.0.0.1:50506 демону gpsbridge (мост в x7_gps). По умолчанию выключено. */
@@ -397,7 +395,6 @@ public class BridgeService extends Service {
         NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
         X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false);
-        X_FASTSCAN = mPrefs.getBoolean(K_X_FASTSCAN, false);
         sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
