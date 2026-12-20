@@ -72,6 +72,8 @@ public class BridgeService extends Service {
     // Опыты ГУ: дистанция по метру в ближнем режиме; скорость наружу «как на приборке» (путь всегда по реальной скорости)
     public static final String K_X_NEAR1M = "x_near1m", K_X_ICMSPD = "x_icmspd";
     public static volatile boolean X_NEAR1M = false, X_ICMSPD = false;
+    public static final String K_X_SNAPDN = "x_snapdn";   // опыт: в ближнем режиме подтягивать нашу дистанцию вниз к Yango
+    public static volatile boolean X_SNAPDN = false;
     /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
     public static final String K_CAN_ON_BOX = "can_on_box";
     /** Бокс, экспериментально: слать фикс ГУ по UDP 127.0.0.1:50506 демону gpsbridge (мост в x7_gps). По умолчанию выключено. */
@@ -392,6 +394,7 @@ public class BridgeService extends Service {
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
         NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
+        X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false);
         sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
@@ -1268,6 +1271,7 @@ public class BridgeService extends Service {
     private float   mNearEst = 0f;                   // наша оценка дистанции до манёвра, м (с поправкой)
     private long    mNearLastMs = 0;
     private long    mNearDiffSince = 0;
+    private long    mSnapSince = 0;                  // с какого момента Yango стабильно ниже нашей оценки (опыт x_snapdn)
     private int     mNearPrevSrc = -1;           // прошлое значение Yango (для определения нового манёвра и «пересечения» 200 м)
     private int     mNearLastSrc = -1;           // Yango в ближнем режиме: рост = новый манёвр
     public static volatile String NEAR_DBG = "—";   // для экрана статуса
@@ -1322,7 +1326,22 @@ public class BridgeService extends Service {
             mNearLastSrc = srcD;
             boolean newManeuver = (mNearDiffSince != 0 && now - mNearDiffSince > 1500) || srcD > NEAR_EXIT_M || grew;
             if (newManeuver) { mNear = false; mNearDiffSince = 0; mNearPrevSrc = -1; mZeroSince = 0; Log.i(TAG, "near: выход (новый манёвр) src=" + srcD + " tbt=" + tbt); }
-            else if (zero) {
+            else if (X_SNAPDN && !zero) {
+                // Опыт: Yango уже показывает меньше нашей оценки (ошибка координат/пути) — приравниваемся ВНИЗ, никогда не вверх.
+                // Стоим (v<0.3 м/с): Yango выровнялся по GPS, берём при разнице >=3 м; едем: >=8 м (округление Yango, запаздывание экрана
+                // даёт только завышенное значение, поэтому безопасно). Должно держаться 0,7 с (защита от ошибки CV), в ноль не подтягиваем (srcD>=5).
+                float vs = nearSpeedMs();
+                float gap = mNearEst - srcD;
+                boolean stopped = vs >= 0f && vs < 0.3f;
+                if (srcD >= 5 && gap >= (stopped ? 3f : 8f)) {
+                    if (mSnapSince == 0) mSnapSince = now;
+                    if (now - mSnapSince >= 700) {
+                        Log.i(TAG, "near: подтяжка к Yango " + Math.round(mNearEst) + " -> " + srcD + (stopped ? " (стоим)" : ""));
+                        mNearEst = srcD; mSnapSince = 0;
+                    }
+                } else mSnapSince = 0;
+            }
+            if (!newManeuver && zero) {
                 if (mZeroSince == 0) mZeroSince = now;
                 // ноль выдержан, нового манёвра нет: гасим HUD (финиш держит свой «замок», его не трогаем)
                 int curTbt = tbt > 0 ? tbt : mNearTbt;
@@ -1332,10 +1351,10 @@ public class BridgeService extends Service {
                     NEAR_DBG = "погашено после манёвра (ждём новый) src=" + srcD; mNearPrevSrc = srcD;
                     return HUD_BLANK;
                 }
-            } else mZeroSince = 0;
+            } else if (!newManeuver) mZeroSince = 0;
         }
         if (!mNear && srcD <= NEAR_ENTER_M) {
-            mNear = true; mNearTbt = tbt; mNearLastMs = now; mNearDiffSince = 0; mZeroSince = 0;
+            mNear = true; mNearTbt = tbt; mNearLastMs = now; mNearDiffSince = 0; mSnapSince = 0; mZeroSince = 0;
             mNearLastSrc = srcD;
             // поправку применяем только если дистанцию вели сверху через 200 м; новый манёвр, уже показанный <=200 м, берём как есть
             boolean crossed = mNearPrevSrc > NEAR_ENTER_M;
