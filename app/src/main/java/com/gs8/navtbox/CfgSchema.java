@@ -50,6 +50,7 @@ public final class CfgSchema {
         new Def(BridgeService.K_X_ICMSPD, G_NEAR, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_X_SNAPDN, G_NEAR, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_X_SNAPMOVE, G_NEAR, "Подтяжка к Yango и на ходу (опыт)", "Нужна и «Подтягивать»: на ходу порог 3 м, держим 0,5 с", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_X_FASTSCAN, G_NEAR, "Чаще снимать экран у манёвра (опыт)", "≤250 м: снимок без паузы, на стоянке не реже 1 с", B, 0, 0, 0, null, null, null, "0", false),
     };
 
     /**
