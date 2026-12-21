@@ -884,8 +884,8 @@ public class MainActivity extends Activity {
             gap(leftCol);
             LinearLayout nb = ui.group("Мост NMEA (экспериментально)");
             nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
-            ui.row(nb, "Источник для потребителей", "Как сейчас: mock по арбитру, мост по переключателю ниже (по умолчанию). Mock: только mock-провайдер, мост молчит. x7_gps: mock и GMS-mock не подаём вообще, мост включён принудительно (нужен демон gpsbridge; приложение mock-провайдером назначать не нужно). Переключение откатывается выбором «Как сейчас»",
-                ui.segment(new String[]{"Как сейчас", "Mock", "x7_gps"}, mPrefs.getInt(BridgeService.K_LOC_OUT, 0), new Ui.IntCb() { public void on(int v) {
+            ui.row(nb, "Источник для потребителей", "Как сейчас: mock по арбитру, мост по переключателю ниже (по умолчанию). Mock: только mock-провайдер, мост молчит. x7_gps: mock и GMS-mock не подаём вообще, мост включён принудительно (нужен демон gpsbridge; приложение mock-провайдером назначать не нужно). Бокс: без mock и без моста, gps-провайдер берёт собственный GNSS бокса (скорость CAN не подаётся). Откат: выбрать «Как сейчас»",
+                ui.segment(new String[]{"Как сейчас", "Mock", "x7_gps", "Бокс"}, mPrefs.getInt(BridgeService.K_LOC_OUT, 0), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putInt(BridgeService.K_LOC_OUT, v).apply(); BridgeService.LOC_OUT = v; apply(); }}));
             ui.row(nb, "Слать фикс ГУ демону gpsbridge", "Статус ниже обновляется на этой вкладке", ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_BRIDGE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_NMEA_BRIDGE, v).apply(); BridgeService.NMEA_BRIDGE = v; apply(); return true; }}));
@@ -1103,7 +1103,9 @@ public class MainActivity extends Activity {
     private String nmeaStatusLine() {
         long last = NmeaBridge.lastSentRt;
         return "Мост NMEA: " + NmeaBridge.state + " · отправлено " + NmeaBridge.sent + (NmeaBridge.spdNote.isEmpty() ? "" : " · " + NmeaBridge.spdNote)
-            + (last > 0 ? " · последняя " + fmtAge(SystemClock.elapsedRealtime() - last) : "");
+            + (last > 0 ? " · последняя " + fmtAge(SystemClock.elapsedRealtime() - last) : "")
+            + "\nИсточник фиксов gps-провайдера: " + BridgeService.GPS_SRC_NOTE
+            + (BridgeService.GPS_SRC_RT > 0 ? " · последний " + fmtAge(SystemClock.elapsedRealtime() - BridgeService.GPS_SRC_RT) : "");
     }
 
     private void renderStatus() {

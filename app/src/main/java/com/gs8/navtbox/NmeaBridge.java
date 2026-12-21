@@ -30,6 +30,7 @@ public final class NmeaBridge {
     public static volatile long sent = 0;
     public static volatile long lastSentRt = 0;     // elapsedRealtime последней отправки
     public static volatile String state = "выключен";
+    public static volatile double lastLat = 0, lastLon = 0;   // что ушло последним (для диагностики источника gps-провайдера)
     public static volatile String spdNote = "";      // какая скорость ушла последней (для статуса)
 
     private DatagramSocket mSock;
@@ -76,7 +77,7 @@ public final class NmeaBridge {
             if (mSock == null) { mSock = new DatagramSocket(); mAddr = InetAddress.getByName("127.0.0.1"); }
             byte[] b = format(lat, lon, speedMs, bearing, accM, sats, nowUtcMs - ageMs).getBytes(StandardCharsets.US_ASCII);
             mSock.send(new DatagramPacket(b, b.length, mAddr, PORT));
-            sent++; lastSentRt = nowRt; state = "шлём фикс ГУ на 127.0.0.1:" + PORT;
+            sent++; lastSentRt = nowRt; lastLat = lat; lastLon = lon; state = "шлём фикс ГУ на 127.0.0.1:" + PORT;
             return true;
         } catch (Exception e) {
             state = "ошибка отправки: " + e.getClass().getSimpleName();

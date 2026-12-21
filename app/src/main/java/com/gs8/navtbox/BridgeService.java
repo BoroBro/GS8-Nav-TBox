@@ -83,12 +83,47 @@ public class BridgeService extends Service {
     public static final String K_NMEA_SPD = "nmea_spd";
     /** Бокс: куда отдавать координаты/скорость ГУ потребителям. 0 как раньше (mock по арбитру + мост по nmea_bridge), 1 только mock (мост молчит), 2 только x7_gps (mock и GMS-mock не подаём, мост включён). */
     public static final String K_LOC_OUT = "loc_out";
-    public static final int LOC_AS_IS = 0, LOC_MOCK = 1, LOC_X7 = 2;
+    public static final int LOC_AS_IS = 0, LOC_MOCK = 1, LOC_X7 = 2, LOC_BOX = 3;   // 3: нативный провайдер, мост молчит, HAL берёт свой GNSS бокса (без mock)
     public static volatile int LOC_OUT = LOC_AS_IS;
     /** Включён ли мост NMEA с учётом режима источника. */
     static boolean bridgeWanted(int locOut, boolean nmeaBridge) { return locOut == LOC_X7 || (locOut == LOC_AS_IS && nmeaBridge); }
     /** Разрешено ли подавать mock (платформенный и GMS) в этом режиме. */
-    static boolean mockAllowed(int locOut) { return locOut != LOC_X7; }
+    static boolean mockAllowed(int locOut) { return locOut != LOC_X7 && locOut != LOC_BOX; }
+
+    // --- Диагностика (только чтение): кто сейчас источник фиксов gps-провайдера бокса
+    public static final int SRC_NONE = 0, SRC_MOCK = 1, SRC_BRIDGE = 2, SRC_OTHER = 3;
+    public static volatile int GPS_SRC = SRC_NONE;
+    public static volatile long GPS_FIX_MOCK = 0, GPS_FIX_BRIDGE = 0, GPS_FIX_OTHER = 0, GPS_SRC_RT = 0;
+    public static volatile String GPS_SRC_NOTE = "фиксов gps-провайдера не было";
+    /** Классификация фикса gps-провайдера: mock, наш мост (пришёл вскоре после отправки и рядом с ней) или другой (родной приёмник бокса / кто-то ещё в @x7_gps). */
+    static int classifyFix(boolean isMock, long sinceBridgeSendMs, double distToSentM) {
+        if (isMock) return SRC_MOCK;
+        if (sinceBridgeSendMs >= 0 && sinceBridgeSendMs <= 3000 && distToSentM <= 30) return SRC_BRIDGE;
+        return SRC_OTHER;
+    }
+    static String srcLabel(int src) {
+        switch (src) { case SRC_MOCK: return "mock"; case SRC_BRIDGE: return "мост ГУ→x7_gps"; case SRC_OTHER: return "родной GNSS бокса/другой"; default: return "нет"; }
+    }
+    private void noteGpsFix(Location loc) {
+        long now = SystemClock.elapsedRealtime();
+        boolean mk = Build.VERSION.SDK_INT >= 31 ? loc.isMock() : loc.isFromMockProvider();
+        long since = NmeaBridge.lastSentRt > 0 ? now - NmeaBridge.lastSentRt : -1;
+        double d = NmeaBridge.lastSentRt > 0 ? distMeters(loc.getLatitude(), loc.getLongitude(), NmeaBridge.lastLat, NmeaBridge.lastLon) : 1e9;
+        int src = classifyFix(mk, since, d);
+        if (src == SRC_MOCK) GPS_FIX_MOCK++; else if (src == SRC_BRIDGE) GPS_FIX_BRIDGE++; else GPS_FIX_OTHER++;
+        GPS_SRC_RT = now;
+        if (src != GPS_SRC) {
+            GPS_SRC = src;
+            jr("gps-провайдер: источник фиксов -> " + srcLabel(src) + " (мост: " + NmeaBridge.state + ")");
+        }
+        GPS_SRC_NOTE = srcLabel(src) + String.format(Locale.US, " · фиксов: mock %d, мост %d, другой %d", GPS_FIX_MOCK, GPS_FIX_BRIDGE, GPS_FIX_OTHER);
+    }
+    /** Подпись источника для виджета: что реально лежит в координатах. */
+    static String widgetSource(boolean mockActive, int locOut, boolean bridgeSending) {
+        if (mockActive) return "МАШИНА";
+        if (bridgeSending) return "ГУ·x7";
+        return "БОКС";
+    }
     public static volatile int NMEA_SPD = 0;
     private final NmeaBridge mNmea = new NmeaBridge();
     public static volatile boolean CAN_ON_BOX = true;
@@ -405,7 +440,7 @@ public class BridgeService extends Service {
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
         NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
         NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
-        LOC_OUT = Math.max(0, Math.min(2, mPrefs.getInt(K_LOC_OUT, LOC_AS_IS)));
+        LOC_OUT = Math.max(0, Math.min(3, mPrefs.getInt(K_LOC_OUT, LOC_AS_IS)));
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
         X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false);
         sendHookCfg(true);
@@ -457,6 +492,7 @@ public class BridgeService extends Service {
             EFF_LON = loc.getLongitude();
             EFF_ACC = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
             EFF_SPD = loc.hasSpeed() ? loc.getSpeed() : -1f;
+            try { noteGpsFix(loc); } catch (Throwable ignore) {}
             mLastOwnFixRtMs = SystemClock.elapsedRealtime();
             OWN_FIX_RT = mLastOwnFixRtMs;
             mOwnAcc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
@@ -907,7 +943,8 @@ public class BridgeService extends Service {
         if (!mockAllowed(LOC_OUT)) {             // режим «x7_gps»: mock не подаём, потребители читают нативный gps-провайдер (его кормит мост)
             mUpCnt = 0; mDownCnt = 0;
             if (MOCK_ACTIVE || mProviderAdded || HYBRID_SPD) { mBoxFeed = false; setMock(false); notifyUpdate(); }
-            if (!"x7_gps".equals(REASON)) { REASON = "x7_gps"; notifyUpdate(); }
+            String rs = LOC_OUT == LOC_BOX ? "нативный GNSS бокса" : "x7_gps";
+            if (!rs.equals(REASON)) { REASON = rs; notifyUpdate(); }
             return;
         }
         // Жёсткие режимы выбора источника (AUTO ниже — прежняя логика арбитра)
