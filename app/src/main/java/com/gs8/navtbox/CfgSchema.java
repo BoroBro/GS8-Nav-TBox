@@ -40,8 +40,8 @@ public final class CfgSchema {
             new int[]{0, 3, 5, 7, 10, 15}, null, new String[]{"Нет", "3 с", "5 с", "7 с", "10 с", "15 с"}, "7", false),
         new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
             new String[]{"GPS", "AUTO_CAN"}, new String[]{"GPS", "С машины (CAN)"}, "GPS", false),
-        new Def(BridgeService.K_DIST_OFS, G_HUD, "Поправка дистанции", "м; к дистанции при входе в ближний режим", I, -150, 100, 10, null, null, null, "0", false),
         new Def(BridgeService.K_NEAR_ON, G_NEAR, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango", B, 0, 0, 0, null, null, null, "1", false),
+        new Def(BridgeService.K_DIST_OFS, G_NEAR, "Поправка дистанции", "м; к дистанции при входе в ближний режим", I, -150, 100, 10, null, null, null, "0", false),
         new Def(BridgeService.K_NEAR_THR, G_NEAR, "Включать, когда до манёвра меньше", "м, 50–350 с шагом 50", I, 50, 350, 50, null, null, null, "200", false),
         new Def(BridgeService.K_NEAR_ZERO_S, G_NEAR, "Сколько держать «0 м» после манёвра", "потом HUD гаснет до нового манёвра", I, 0, 0, 0,
             new int[]{2, 3, 5, 7, 10}, null, new String[]{"2 с", "3 с", "5 с", "7 с", "10 с"}, "5", false),
@@ -52,6 +52,52 @@ public final class CfgSchema {
         new Def(BridgeService.K_X_SNAPMOVE, G_NEAR, "Подтяжка к Yango и на ходу (опыт)", "Нужна и «Подтягивать»: на ходу порог 3 м, держим 0,5 с", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_X_FASTSCAN, G_NEAR, "Чаще снимать экран у манёвра (опыт)", "≤250 м: снимок без паузы, на стоянке не реже 1 с", B, 0, 0, 0, null, null, null, "0", false),
     };
+
+    /**
+     * Зависимости настроек: {дочерняя, родительская (булева)}. Дочерняя строка на экране показывается серой и недоступной,
+     * пока родитель выключен (с учётом цепочки: подтяжка на ходу зависит от подтяжки, та от ближнего режима).
+     * Используется и на ГУ, и на боксе (панель «ГУ»), чтобы правило было одно. Родитель обязан быть булевым ключом.
+     */
+    public static final String[][] DEPS = {
+        {BridgeService.K_TTS_CH, BridgeService.K_TTS},
+        {BridgeService.K_DIST_OFS, BridgeService.K_NEAR_ON},
+        {BridgeService.K_NEAR_THR, BridgeService.K_NEAR_ON},
+        {BridgeService.K_NEAR_ZERO_S, BridgeService.K_NEAR_ON},
+        {BridgeService.K_NEAR_COEF, BridgeService.K_NEAR_ON},
+        {BridgeService.K_X_NEAR1M, BridgeService.K_NEAR_ON},
+        {BridgeService.K_X_SNAPDN, BridgeService.K_NEAR_ON},
+        {BridgeService.K_X_SNAPMOVE, BridgeService.K_X_SNAPDN},
+        {BridgeService.K_OVL_SIZE, BridgeService.K_OVERLAY},
+        {BridgeService.K_OVL_ALPHA, BridgeService.K_OVERLAY},
+        {BridgeService.K_OVL_SATS, BridgeService.K_OVERLAY},
+        {BridgeService.K_OVL_COORD, BridgeService.K_OVERLAY},
+    };
+
+    /** Значение булевой настройки по ключу; null — неизвестно (нет данных). */
+    public interface BoolVals { Boolean on(String key); }
+
+    public static String parentOf(String key) {
+        for (String[] d : DEPS) if (d[0].equals(key)) return d[1];
+        return null;
+    }
+
+    /** Доступна ли настройка: все родители по цепочке включены. Неизвестное значение родителя не блокирует. */
+    public static boolean enabled(String key, BoolVals v) {
+        String p = parentOf(key);
+        int guard = 0;
+        while (p != null && guard++ < 10) {
+            Boolean b = v.on(p);
+            if (b != null && !b) return false;
+            p = parentOf(p);
+        }
+        return true;
+    }
+
+    /** Значение родителя по умолчанию (для ГУ, пока в SharedPreferences ничего нет). */
+    public static boolean boolDefault(String key) {
+        for (Def d : ALL) if (d.key.equals(key)) return "1".equals(d.dflt);
+        return false;
+    }
 
     /**
      * Реестр настроек, которые удалённо НЕ управляются (осознанно). Вместе с {@link #ALL} это полный список ключей

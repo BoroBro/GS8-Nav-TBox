@@ -41,6 +41,8 @@ public class MainActivity extends Activity {
     private boolean mGu;
     private int mPage = PAGE_STATUS;
     private final Handler mUi = new Handler(Looper.getMainLooper());
+    private final java.util.ArrayList<Object[]> mDeps = new java.util.ArrayList<Object[]>();   // {строка, ключ, группа}: зависимые настройки (серые, пока родитель выключен)
+    private final java.util.HashMap<String, View> mRmRow = new java.util.HashMap<String, View>();  // бокс: строки панели «ГУ» по ключу
     private final java.util.ArrayList<View> mGuLock = new java.util.ArrayList<View>();   // группы ГУ, блокируемые режимом «Управление с бокса»
     private TextView mTitle, mCfgState;
     private long mSeenCmd = 0;
@@ -377,10 +379,26 @@ public class MainActivity extends Activity {
         v.setEnabled(!lock);
         if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) lockSub(g.getChildAt(i), lock); }
     }
+    /** Пометить последнюю добавленную в группу строку как зависимую (отступ + серая, пока родитель выключен). */
+    private void markDep(LinearLayout g, String key) {
+        View r = g.getChildAt(g.getChildCount() - 1);
+        r.setPadding(r.getPaddingLeft() + ui.d(28), r.getPaddingTop(), r.getPaddingRight(), r.getPaddingBottom());
+        mDeps.add(new Object[]{r, key, g});
+    }
+    /** Серые строки: родитель выключен или (на ГУ) группа заблокирована режимом «Управление с бокса». */
+    private void applyDeps() {
+        CfgSchema.BoolVals pv = new CfgSchema.BoolVals() { public Boolean on(String k) { return mPrefs.getBoolean(k, CfgSchema.boolDefault(k)); }};
+        boolean lk = mGu && RemoteCfg.locked(mPrefs);
+        for (Object[] e : mDeps) {
+            boolean grey = !CfgSchema.enabled((String) e[1], pv) || (lk && mGuLock.contains(e[2]));
+            lockViews((View) e[0], grey);
+        }
+    }
     private void applyGuLock() {
         if (!mGu) return;
         boolean lk = RemoteCfg.locked(mPrefs);
         for (View v : mGuLock) lockViews(v, lk);
+        applyDeps();
     }
     private void renderCfgState() {
         if (mCfgState == null) return;
@@ -439,6 +457,10 @@ public class MainActivity extends Activity {
             mRmCtl.put(d.key, c);
             ctl.addView(c);
             ui.row(g, d.label, d.sub, ctl);
+            View rowV = g.getChildAt(g.getChildCount() - 1);
+            if (CfgSchema.parentOf(d.key) != null)
+                rowV.setPadding(rowV.getPaddingLeft() + ui.d(28), rowV.getPaddingTop(), rowV.getPaddingRight(), rowV.getPaddingBottom());
+            mRmRow.put(d.key, rowV);
         }
         if (g != null) { col.addView(g); gap(col); }
         return scroll(col);
@@ -490,6 +512,13 @@ public class MainActivity extends Activity {
                 mRmVal.get(d.key).setText(signed(n) + (d.key.equals(BridgeService.K_NEAR_COEF) ? " %" : " м"));
             }
         }
+        // зависимые настройки серые, пока родитель выключен на ГУ (нет данных о родителе: не серим)
+        CfgSchema.BoolVals rv = new CfgSchema.BoolVals() { public Boolean on(String k) {
+            String v = RemoteCfg.boxValue(k); return v == null ? null : Boolean.valueOf("1".equals(v)); }};
+        for (CfgSchema.Def d : CfgSchema.ALL) {
+            View r = mRmRow.get(d.key);
+            if (r != null && CfgSchema.parentOf(d.key) != null) lockViews(r, !CfgSchema.enabled(d.key, rv));
+        }
     }
 
     private ScrollView scroll(View inner) {
@@ -509,7 +538,7 @@ public class MainActivity extends Activity {
     private View[] needFw() { return new View[]{ ui.need("Зависит от прошивки ГУ", false) }; }
 
     private View buildSettingsPage() {
-        mGuLock.clear();
+        mGuLock.clear(); mDeps.clear();
         LinearLayout cols = ui.hbox();
         cols.setPadding(0, ui.d(8), 0, ui.d(8));
         LinearLayout left = ui.vbox(), right = ui.vbox();
@@ -630,7 +659,7 @@ public class MainActivity extends Activity {
             ui.row(g, "Показывать манёвры на HUD", "Вывод на приборную панель", needFw(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_HUD, false), new Ui.BoolCb() { public boolean on(boolean v) { return setHud(v); }}));
             ui.row(g, "Голосовые подсказки поворотов", null,
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS, false), new Ui.BoolCb() { public boolean on(boolean v) { return setTts(v); }}));
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS, false), new Ui.BoolCb() { public boolean on(boolean v) { boolean r = setTts(v); applyDeps(); return r; }}));
             final String[] chv = {"MEDIA", "GIS", "GIS11"};
             int ci = 1; String curC = mPrefs.getString(BridgeService.K_TTS_CH, "GIS");
             for (int i = 0; i < chv.length; i++) if (chv[i].equals(curC)) ci = i;
@@ -640,6 +669,7 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putString(BridgeService.K_TTS_CH, chv[v]).apply();
                     TtsAnnouncer.channel = chv[v];
                 }}));
+            markDep(g, BridgeService.K_TTS_CH);
             final int[] hold = {0, 3, 5, 7, 10, 15};
             int hi = 3; int curH = mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7);
             for (int i = 0; i < hold.length; i++) if (hold[i] == curH) hi = i;
@@ -653,6 +683,15 @@ public class MainActivity extends Activity {
                     if (v == 1 && !CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: CAN-скорость тут недоступна"); return; }
                     mPrefs.edit().putString(BridgeService.K_SPEED_SOURCE, v == 1 ? "AUTO_CAN" : "GPS").apply(); apply();
                 }}));
+            mGuLock.add(g);
+            left.addView(g); gap(left);
+
+            // ---------- Ближний режим манёвров
+            g = ui.group("Ближний режим манёвров");
+            ui.row(g, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_NEAR_ON, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_NEAR_ON, v).apply(); BridgeService.NEAR_ON = v; applyDeps(); return true;
+                }}));
             final Ui.Stepper ds = ui.stepper(signed(mPrefs.getInt(BridgeService.K_DIST_OFS, 0)) + " м", null, null);
             ui.row(g, "Поправка дистанции", "При входе в последние 200 м: Yango 200 − 30 = 170", stepperView(ds.view, new Runnable() { public void run() {
                 int c = Math.max(-150, mPrefs.getInt(BridgeService.K_DIST_OFS, 0) - 10);
@@ -663,15 +702,7 @@ public class MainActivity extends Activity {
                 mPrefs.edit().putInt(BridgeService.K_DIST_OFS, c).apply(); BridgeService.HUD_DIST_OFS = c;
                 ds.value.setText(signed(c) + " м");
             }}));
-            mGuLock.add(g);
-            left.addView(g); gap(left);
-
-            // ---------- Ближний режим манёвров
-            g = ui.group("Ближний режим манёвров");
-            ui.row(g, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango",
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_NEAR_ON, true), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_NEAR_ON, v).apply(); BridgeService.NEAR_ON = v; return true;
-                }}));
+            markDep(g, BridgeService.K_DIST_OFS);
             final Ui.Stepper ts = ui.stepper(Math.max(50, Math.min(350, mPrefs.getInt(BridgeService.K_NEAR_THR, 200))) + " м", null, null);
             ui.row(g, "Включать, когда до манёвра меньше", "50–350 м, шаг 50", stepperView(ts.view, new Runnable() { public void run() {
                 int c = Math.max(50, Math.min(350, mPrefs.getInt(BridgeService.K_NEAR_THR, 200)) - 50);
@@ -682,6 +713,7 @@ public class MainActivity extends Activity {
                 mPrefs.edit().putInt(BridgeService.K_NEAR_THR, c).apply(); BridgeService.NEAR_THR_M = c;
                 ts.value.setText(c + " м");
             }}));
+            markDep(g, BridgeService.K_NEAR_THR);
             final Ui.Stepper cs = ui.stepper(signed(mPrefs.getInt(BridgeService.K_NEAR_COEF, 0)) + " %", null, null);
             ui.row(g, "Коэффициент пути", "−6: считать на 6 % меньше пройденного (приборка завышает скорость)", stepperView(cs.view, new Runnable() { public void run() {
                 int c = Math.max(-30, mPrefs.getInt(BridgeService.K_NEAR_COEF, 0) - 1);
@@ -692,6 +724,7 @@ public class MainActivity extends Activity {
                 mPrefs.edit().putInt(BridgeService.K_NEAR_COEF, c).apply(); BridgeService.NEAR_COEF_PCT = c;
                 cs.value.setText(signed(c) + " %");
             }}));
+            markDep(g, BridgeService.K_NEAR_COEF);
             final int[] zh = {2, 3, 5, 7, 10};
             int zi = 2; int curZ = mPrefs.getInt(BridgeService.K_NEAR_ZERO_S, 5);
             for (int i = 0; i < zh.length; i++) if (zh[i] == curZ) zi = i;
@@ -700,14 +733,18 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putInt(BridgeService.K_NEAR_ZERO_S, zh[v]).apply();
                     BridgeService.NEAR_ZERO_S = zh[v];
                 }}));
+            markDep(g, BridgeService.K_NEAR_ZERO_S);
             ui.row(g, "Плавный отсчёт метров до манёвра", "Вблизи манёвра дистанция на HUD уменьшается по метру, а не скачками по 10 м (как в штатной «Карте»)", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_NEAR1M, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_NEAR1M, v).apply(); BridgeService.X_NEAR1M = v; apply(); return true; }}));
+            markDep(g, BridgeService.K_X_NEAR1M);
             ui.row(g, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки, а не заниженную реальную. Путь до манёвра считается по реальной скорости", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
             ui.row(g, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз (стоим: разница от 3 м, едем: от 8 м, держится 0,7 с). Вверх не растёт", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPDN, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_X_SNAPDN, v).apply(); BridgeService.X_SNAPDN = v; apply(); return true; }}));
+                    mPrefs.edit().putBoolean(BridgeService.K_X_SNAPDN, v).apply(); BridgeService.X_SNAPDN = v; apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_X_SNAPDN);
             ui.row(g, "Подтяжка к Yango и на ходу (опыт)", "Работает вместе с «Подтягивать»: на ходу порог 3 м вместо 8 м, держится 0,5 с. Только вниз, если Yango меньше нашей расчётной", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPMOVE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_SNAPMOVE, v).apply(); BridgeService.X_SNAPMOVE = v; apply(); return true; }}));
+            markDep(g, BridgeService.K_X_SNAPMOVE);
             ui.row(g, "Чаще снимать экран у манёвра (опыт)", "Когда до манёвра ≤250 м: снимок без паузы (темп задаёт screencap), на стоянке не реже 1 с вместо 3 с. Больше нагрузка и нагрев бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_FASTSCAN, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_FASTSCAN, v).apply(); BridgeService.X_FASTSCAN = v; apply(); return true; }}));
             mGuLock.add(g);
@@ -716,12 +753,13 @@ public class MainActivity extends Activity {
 
         // ---------- Виджет
         g = ui.group("Виджет");
-        mWidgetToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_OVERLAY, false), new Ui.BoolCb() { public boolean on(boolean v) { return setOverlay(v); }});
+        mWidgetToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_OVERLAY, false), new Ui.BoolCb() { public boolean on(boolean v) { boolean r = setOverlay(v); applyDeps(); return r; }});
         ui.row(g, "Виджет поверх окон", "Маленькое окно со статусом; тащится пальцем, тап открывает приложение", mWidgetToggle);
         ui.row(g, "Размер", null,
             ui.segment(new String[]{"Точка", "Малый", "Средний", "Крупный"}, mPrefs.getInt(BridgeService.K_OVL_SIZE, 1), new Ui.IntCb() { public void on(int v) {
                 mPrefs.edit().putInt(BridgeService.K_OVL_SIZE, v).apply();
             }}));
+        markDep(g, BridgeService.K_OVL_SIZE);
         final Ui.Stepper as = ui.stepper(mPrefs.getInt(BridgeService.K_OVL_ALPHA, 80) + " %", null, null);
         ui.row(g, "Непрозрачность", "30–100 %", stepperView(as.view, new Runnable() { public void run() {
             int c = Math.max(30, mPrefs.getInt(BridgeService.K_OVL_ALPHA, 80) - 10);
@@ -730,12 +768,15 @@ public class MainActivity extends Activity {
             int c = Math.min(100, mPrefs.getInt(BridgeService.K_OVL_ALPHA, 80) + 10);
             mPrefs.edit().putInt(BridgeService.K_OVL_ALPHA, c).apply(); as.value.setText(c + " %");
         }}));
+        markDep(g, BridgeService.K_OVL_ALPHA);
         ui.row(g, "Показывать спутники", null,
             ui.toggle(mPrefs.getBoolean(BridgeService.K_OVL_SATS, true), new Ui.BoolCb() { public boolean on(boolean v) {
                 mPrefs.edit().putBoolean(BridgeService.K_OVL_SATS, v).apply(); return true; }}));
+        markDep(g, BridgeService.K_OVL_SATS);
         ui.row(g, "Показывать координаты и точность", null,
             ui.toggle(mPrefs.getBoolean(BridgeService.K_OVL_COORD, false), new Ui.BoolCb() { public boolean on(boolean v) {
                 mPrefs.edit().putBoolean(BridgeService.K_OVL_COORD, v).apply(); return true; }}));
+        markDep(g, BridgeService.K_OVL_COORD);
         ui.row(g, "Разрешение «поверх других приложений»", null,
             ui.button("Открыть", false, new Runnable() { public void run() { askOverlayPerm(); }}));
         right.addView(g); gap(right);
@@ -773,7 +814,7 @@ public class MainActivity extends Activity {
         ui.row(g, "Режим отладки", "Логи и кадры экрана. Нагружают процессор и забивают диск; на ходу недоступен", mDebugToggle);
         right.addView(g); gap(right);
 
-        applyGuLock(); renderCfgState();
+        applyGuLock(); applyDeps(); renderCfgState();
         return scroll(cols);
     }
 
