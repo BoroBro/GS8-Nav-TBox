@@ -82,6 +82,7 @@ public final class CfgSchema {
         {BridgeService.K_X_NETFULL, "BOX", "опыт «Скорость в Yango»"},
         {BridgeService.K_X_HIDEGNSS, "BOX", "опыт «Скорость в Yango»"},
         {BridgeService.K_NMEA_BRIDGE, "BOX", "экспериментальный мост NMEA на боксе (нужен root-демон), удалённо не включаем"},
+        {BridgeService.K_NMEA_SPD, "BOX", "какая скорость идёт в мост NMEA, зависит от root-демона, удалённо не меняем"},
         {BridgeService.K_CAN_ON_BOX, "BOX", "скорость CAN при откате на бокс, настройка бокса"},
         {BridgeService.K_EXP_ST2, "GU", "опыт приборки (только отладка)"},
         {BridgeService.K_EXP_ROAD, "GU", "опыт приборки (только отладка)"},
