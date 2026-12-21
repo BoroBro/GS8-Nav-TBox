@@ -65,4 +65,24 @@ public class NmeaBridgeTest {
             b.close();
         } finally { rx.close(); }
     }
+
+    @Test public void speedModeAsIsKeepsPacketSpeed() {
+        assertEquals(5f, NmeaBridge.pickSpeed(NmeaBridge.SPD_AS_IS, 5f, 16.67f, 100), 1e-6);
+    }
+
+    @Test public void speedModeCanUsesRawCanWhenFresh() {
+        assertEquals(16.67f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 15f, 16.67f, 500), 1e-6);
+        assertEquals(0f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 2.5f, 0f, 500), 1e-6); // светофор: честный ноль
+    }
+
+    @Test public void speedModeCanFallsBackWithoutFreshCan() {
+        assertEquals(15f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 15f, 16.67f, 2000), 1e-6); // устарела
+        assertEquals(15f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 15f, -1f, -1), 1e-6);      // CAN не шёл
+        assertEquals(15f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 15f, -1f, -1), 1e-6);
+    }
+
+    @Test public void speedModeClusterUsesDashboardTable() {
+        assertEquals(24f / 3.6f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 0f, 20f / 3.6f, 100), 1e-4);
+        assertEquals(107f / 3.6f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 0f, 100f / 3.6f, 100), 1e-4);
+    }
 }

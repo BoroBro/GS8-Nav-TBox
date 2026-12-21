@@ -81,6 +81,9 @@ public class BridgeService extends Service {
     /** Бокс, экспериментально: слать фикс ГУ по UDP 127.0.0.1:50506 демону gpsbridge (мост в x7_gps). По умолчанию выключено. */
     public static final String K_NMEA_BRIDGE = "nmea_bridge";
     public static volatile boolean NMEA_BRIDGE = false;
+    /** Бокс: какая скорость идёт в NMEA моста: 0 как есть, 1 истинная CAN, 2 CAN по таблице приборки. По умолчанию 0. */
+    public static final String K_NMEA_SPD = "nmea_spd";
+    public static volatile int NMEA_SPD = 0;
     private final NmeaBridge mNmea = new NmeaBridge();
     public static volatile boolean CAN_ON_BOX = true;
     public static volatile boolean X_HIDEGNSS = false;
@@ -395,6 +398,7 @@ public class BridgeService extends Service {
         X_HIDEGNSS = mPrefs.getBoolean(K_X_HIDEGNSS, false);
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
         NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
+        NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
         X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false); X_SNAPMOVE = mPrefs.getBoolean(K_X_SNAPMOVE, false);
         sendHookCfg(true);
@@ -882,7 +886,11 @@ public class BridgeService extends Service {
         long now = SystemClock.elapsedRealtime();
         long age = (LAST_PKT_MS == 0 || l == null) ? -1 : now - LAST_PKT_MS;
         if (l == null) { mNmea.tick(NMEA_BRIDGE, 0, 0, 0, 0, 0, 0, -1, now, System.currentTimeMillis()); return; }
-        mNmea.tick(NMEA_BRIDGE, l.getLatitude(), l.getLongitude(), CAR_SPD, l.getBearing(), CAR_ACC, CAR_SATS,
+        long canAge = mCanSpdRtMs > 0 ? now - mCanSpdRtMs : -1;
+        float spd = NmeaBridge.pickSpeed(NMEA_SPD, CAR_SPD, mCanSpdMs, canAge);
+        NmeaBridge.spdNote = (spd == CAR_SPD ? "скорость пакета ГУ " : (NMEA_SPD == NmeaBridge.SPD_CLUSTER ? "CAN по приборке " : "CAN "))
+                + String.format(Locale.US, "%.1f км/ч", spd * 3.6f);
+        mNmea.tick(NMEA_BRIDGE, l.getLatitude(), l.getLongitude(), spd, l.getBearing(), CAR_ACC, CAR_SATS,
                 age, now, System.currentTimeMillis());
     }
 
