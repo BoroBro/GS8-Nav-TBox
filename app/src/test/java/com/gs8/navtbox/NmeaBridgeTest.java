@@ -65,4 +65,50 @@ public class NmeaBridgeTest {
             b.close();
         } finally { rx.close(); }
     }
+
+    @Test public void speedModeAsIsKeepsPacketSpeed() {
+        assertEquals(5f, NmeaBridge.pickSpeed(NmeaBridge.SPD_AS_IS, 5f, 16.67f, 100), 1e-6);
+    }
+
+    @Test public void speedModeCanUsesRawCanWhenFresh() {
+        assertEquals(16.67f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 15f, 16.67f, 500), 1e-6);
+        assertEquals(0f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 2.5f, 0f, 500), 1e-6); // светофор: честный ноль
+    }
+
+    @Test public void speedModeCanFallsBackWithoutFreshCan() {
+        assertEquals(15f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 15f, 16.67f, 2000), 1e-6); // устарела
+        assertEquals(15f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CAN, 15f, -1f, -1), 1e-6);      // CAN не шёл
+        assertEquals(15f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 15f, -1f, -1), 1e-6);
+    }
+
+    @Test public void speedModeClusterUsesDashboardTable() {
+        assertEquals(24f / 3.6f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 0f, 20f / 3.6f, 100), 1e-4);
+        assertEquals(107f / 3.6f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 0f, 100f / 3.6f, 100), 1e-4);
+    }
+
+    @Test public void locOutModesRouteBridgeAndMock() {
+        // по умолчанию («как сейчас») поведение прежнее: мост по своему переключателю, mock разрешён
+        assertFalse(BridgeService.bridgeWanted(BridgeService.LOC_AS_IS, false));
+        assertTrue(BridgeService.bridgeWanted(BridgeService.LOC_AS_IS, true));
+        assertTrue(BridgeService.mockAllowed(BridgeService.LOC_AS_IS));
+        // только mock: мост молчит даже при включённом nmea_bridge
+        assertFalse(BridgeService.bridgeWanted(BridgeService.LOC_MOCK, true));
+        assertTrue(BridgeService.mockAllowed(BridgeService.LOC_MOCK));
+        // только x7_gps: мост включён принудительно, mock запрещён
+        assertTrue(BridgeService.bridgeWanted(BridgeService.LOC_X7, false));
+        assertFalse(BridgeService.mockAllowed(BridgeService.LOC_X7));
+    }
+
+    @Test public void boxModeKeepsBridgeAndMockOff() {
+        assertFalse(BridgeService.bridgeWanted(BridgeService.LOC_BOX, true));
+        assertFalse(BridgeService.mockAllowed(BridgeService.LOC_BOX));
+    }
+
+    @Test public void classifiesGpsFixSource() {
+        assertEquals(BridgeService.SRC_MOCK, BridgeService.classifyFix(true, 100, 0));
+        assertEquals(BridgeService.SRC_BRIDGE, BridgeService.classifyFix(false, 400, 3));
+        assertEquals(BridgeService.SRC_OTHER, BridgeService.classifyFix(false, 5000, 3));   // мост давно молчал
+        assertEquals(BridgeService.SRC_OTHER, BridgeService.classifyFix(false, 400, 500));  // координаты не наши
+        assertEquals(BridgeService.SRC_OTHER, BridgeService.classifyFix(false, -1, 1e9));   // мост не слал
+    }
 }

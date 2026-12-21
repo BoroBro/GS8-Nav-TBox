@@ -179,6 +179,9 @@ public class OverlayWidget {
 
         boolean sink = BridgeService.SINK_ON;
         boolean car  = BridgeService.MOCK_ACTIVE;
+        // мост кладёт фикс ГУ в нативный gps-провайдер: координаты тогда ГУ, а не бокса
+        boolean bridgeOn = !car && BridgeService.GPS_SRC == BridgeService.SRC_BRIDGE
+                && android.os.SystemClock.elapsedRealtime() - BridgeService.GPS_SRC_RT < 5000;
 
         if (!BridgeService.RUNNING) {
             mMode.setText("— СТОП —");
@@ -192,6 +195,9 @@ public class OverlayWidget {
         } else if (car) {
             mMode.setText("●МАШИНА");
             mMode.setTextColor(Color.argb(255, 0, 230, 90));
+        } else if (bridgeOn) {
+            mMode.setText("●" + BridgeService.widgetSource(false, BridgeService.LOC_OUT, true));
+            mMode.setTextColor(Color.argb(255, 0, 210, 200));
         } else {
             mMode.setText("●БОКС");
             mMode.setTextColor(Color.argb(255, 255, 185, 0));
@@ -202,7 +208,7 @@ public class OverlayWidget {
         // если слушатель не поднялся, поля остались бы пустыми при верном режиме.
         double lat, lon;
         float acc, spd;
-        if (car) {
+        if (car || bridgeOn) {
             lat = BridgeService.CAR_LAT;  lon = BridgeService.CAR_LON;
             acc = BridgeService.CAR_ACC;  spd = BridgeService.CAR_SPD;
             // если пакета ещё не было — пробуем эхо
