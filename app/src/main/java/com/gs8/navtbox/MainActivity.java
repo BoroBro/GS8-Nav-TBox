@@ -573,6 +573,8 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, v).apply();
                     BridgeService.MOCK_STICKY = v; return true;
                 }}));
+            ui.row(g, "Скорость машины, если GPS ГУ пропал", "Если координаты ГУ негодны, а скорость CAN идёт, навигатор получает координаты бокса со скоростью машины, а не слабый GNSS бокса. Выключите, чтобы брать скорость бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_CAN_ON_BOX, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_CAN_ON_BOX, v).apply(); BridgeService.CAN_ON_BOX = v; apply(); return true; }}));
             final Ui.Stepper sc = ui.stepper(signed(mPrefs.getInt(BridgeService.K_SPD_CORR, 0)) + " км/ч", null, null);
             ui.row(g, "Поправка скорости", "Если показания расходятся с приборкой (−5…+10 км/ч)", stepperView(sc.view, new Runnable() { public void run() {
                 int c = Math.max(-5, mPrefs.getInt(BridgeService.K_SPD_CORR, 0) - 1);
@@ -698,9 +700,9 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putInt(BridgeService.K_NEAR_ZERO_S, zh[v]).apply();
                     BridgeService.NEAR_ZERO_S = zh[v];
                 }}));
-            ui.row(g, "Дистанция до манёвра по метру", "В ближнем режиме HUD уменьшается на 1 м, а не на 10 м (как штатная «Карта»). Шаг отсчёта 200 мс", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_NEAR1M, false), new Ui.BoolCb() { public boolean on(boolean v) {
+            ui.row(g, "Плавный отсчёт метров до манёвра", "Вблизи манёвра дистанция на HUD уменьшается по метру, а не скачками по 10 м (как в штатной «Карте»)", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_NEAR1M, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_NEAR1M, v).apply(); BridgeService.X_NEAR1M = v; apply(); return true; }}));
-            ui.row(g, "Скорость наружу как на приборке", "Скорость в Yango и Стрелку считается по таблице приборки (выше реальной). Путь до манёвра всегда по реальной скорости CAN", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
+            ui.row(g, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки, а не заниженную реальную. Путь до манёвра считается по реальной скорости", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
             ui.row(g, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз (стоим: разница от 3 м, едем: от 8 м, держится 0,7 с). Вверх не растёт", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPDN, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_SNAPDN, v).apply(); BridgeService.X_SNAPDN = v; apply(); return true; }}));
@@ -843,11 +845,10 @@ public class MainActivity extends Activity {
 
     private boolean setDebug(boolean on) {
         SharedPreferences.Editor e = mPrefs.edit().putBoolean(BridgeService.K_DEBUG, on);
-        if (!on) e.putBoolean(BridgeService.K_SCAP, false).putBoolean(BridgeService.K_OFFSET, false)
-                  .putBoolean(BridgeService.K_HOST, false).putLong(BridgeService.K_DEBUG_UNTIL, 0);
+        if (!on) e.putBoolean(BridgeService.K_SCAP, false).putLong(BridgeService.K_DEBUG_UNTIL, 0);
         e.apply();
         BridgeService.DEBUG_ON = on; Dbg.enabled = on;
-        if (!on) { BridgeService.SCAP_ON = false; BridgeService.TEST_OFFSET = false; BridgeService.HOST_ON = false; }
+        if (!on) { BridgeService.SCAP_ON = false; }
         apply();
         updateNavDebug();
         if (!on && mPage == PAGE_DEBUG) showPage(PAGE_SETTINGS);
@@ -879,11 +880,6 @@ public class MainActivity extends Activity {
 
         if (!mGu) {
             gap(leftCol);
-            LinearLayout cs = ui.group("Скорость с машины на боксе");
-            ui.row(cs, "Скорость с машины при откате на бокс", "Если координаты ГУ негодны, а скорость CAN идёт, навигатор получает координаты бокса со скоростью машины (а не доплер слабого GNSS бокса). Выключите, чтобы брать скорость бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_CAN_ON_BOX, true), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_CAN_ON_BOX, v).apply(); BridgeService.CAN_ON_BOX = v; apply(); return true; }}));
-            leftCol.addView(cs);
-            gap(leftCol);
             LinearLayout nb = ui.group("Мост NMEA (экспериментально)");
             nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
             ui.row(nb, "Источник для потребителей", "Как сейчас: mock по арбитру, мост по переключателю ниже (по умолчанию). Mock: только mock-провайдер, мост молчит. x7_gps: mock и GMS-mock не подаём вообще, мост включён принудительно (нужен демон gpsbridge; приложение mock-провайдером назначать не нужно). Бокс: без mock и без моста, gps-провайдер берёт собственный GNSS бокса (скорость CAN не подаётся). Откат: выбрать «Как сейчас»",
@@ -891,37 +887,12 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putInt(BridgeService.K_LOC_OUT, v).apply(); BridgeService.LOC_OUT = v; apply(); }}));
             ui.row(nb, "Слать фикс ГУ демону gpsbridge", "Статус ниже обновляется на этой вкладке", ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_BRIDGE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_NMEA_BRIDGE, v).apply(); BridgeService.NMEA_BRIDGE = v; apply(); return true; }}));
-            ui.row(nb, "Скорость в мосте", "Как есть: скорость пакета ГУ (по умолчанию). CAN: истинная скорость машины без сглаживания. Приборка: CAN по таблице приборки (включайте только если на ГУ выключено «Скорость наружу как на приборке», иначе поправка удвоится). Скорость CAN идёт, только если на ГУ источник скорости «С машины (CAN)». Курс не меняется",
+            ui.row(nb, "Скорость в мосте", "Как есть: скорость пакета ГУ (по умолчанию). CAN: истинная скорость машины без сглаживания. Приборка: CAN по таблице приборки (включайте только если на ГУ выключено «Скорость в навигаторе как на приборке», иначе поправка удвоится). Скорость CAN идёт, только если на ГУ источник скорости «С машины (CAN)». Курс не меняется",
                 ui.segment(new String[]{"Как есть", "CAN", "Приборка"}, mPrefs.getInt(BridgeService.K_NMEA_SPD, 0), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putInt(BridgeService.K_NMEA_SPD, v).apply(); BridgeService.NMEA_SPD = v; apply(); }}));
             mNmeaStatus = ui.text(nmeaStatusLine(), 16, ui.warn, false);
             nb.addView(mNmeaStatus);
             leftCol.addView(nb);
-            gap(leftCol);
-            LinearLayout xs = ui.group("Скорость в Yango: опыты");
-            xs.addView(ui.text("Включайте по одному-двум и ездите. Всё выключено по умолчанию, не требует отладки. Журнал переключений: вкладка отладки.", 16, ui.warn, false));
-            xRow(xs, "Терпеливый арбитр", "ГУ считается годным дольше: пакеты до 8 с, точность до 40 м, от 3 спутников, откат после 8 проверок", BridgeService.K_X_PATIENT);
-            xRow(xs, "Держать позицию и скорость при пропуске пакетов", "Достраиваем движение до 6 с вместо 1,2 с (Yango не видит «протухшую» локацию)", BridgeService.K_X_HOLD);
-            xRow(xs, "Откат без снятия mock", "При плохом ГУ mock остаётся: координаты бокса + скорость CAN во все провайдеры, Yango не видит голый GPS бокса", BridgeService.K_X_FULLHYB);
-            xRow(xs, "Подтверждать mock в Google fused", "Раз в 30 с заново включать режим mock в GMS (если Play Services его сбросили)", BridgeService.K_X_GMSPING);
-            xRow(xs, "Network-mock точный и со скоростью", "Как GPS (вместо грубого без скорости); с хуком Yango это мог быть источник «скорости от вышки»", BridgeService.K_X_NETFULL);
-            xRow(xs, "Скрывать от Yango настоящий GNSS бокса", "Yango не видит спутники и измерения GNSS (слабый сигнал бокса мог давать «шальную» скорость). После смены закройте и откройте Yango. Нужен активный хук", BridgeService.K_X_HIDEGNSS);
-            leftCol.addView(xs);
-            gap(leftCol);
-            LinearLayout em = ui.group("Эмуляции и опыты");
-            em.addView(ui.text("Не для обычной езды. При выключении отладки всё здесь выключается само.", 16, ui.warn, false));
-            ui.row(em, "Тест: сдвиг координат +1 км", "Проверка, что навигатор берёт подмену", needMockApp(),
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_OFFSET, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_OFFSET, v).apply(); BridgeService.TEST_OFFSET = v; apply(); return true; }}));
-            ui.row(em, "Yango как приложение для авто", "Экспериментально, в работе не подтверждено: Yango должен отдавать маршрут напрямую",
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_HOST, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_HOST, v).apply();
-                    BridgeService.HOST_ON = v; apply(); return true; }}));
-            ui.row(em, "Показать карту Yango", "Нужен включённый пункт выше", ui.button("Открыть", false, new Runnable() { public void run() {
-                if (!BridgeService.HOST_ON) { toast("Сначала включите «Yango как приложение для авто»"); return; }
-                startActivity(new Intent(MainActivity.this, NavSurfaceActivity.class));
-            }}));
-            leftCol.addView(em);
         }
 
         if (mGu) {
@@ -934,23 +905,8 @@ public class MainActivity extends Activity {
                 int[] p = t[mTestIdx % t.length]; mTestIdx++;
                 String r = mTestHud.testDist(p[0], p[1]);
                 toast(r); mStatus.append("\n" + r); }}));
-            can.addView(ui.text("Опыты приборки: выкл. по умолчанию; работают только при включённой отладке и идущем ведении. Описание: docs/icm-experiments.md", 16, ui.warn, false));
-            ui.row(can, "Опыт A: статус навигации 2, затем 3", "Как штатная «Карта» при старте ведения", null,
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ST2, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ST2, v).apply(); HudOut.EXP_STATUS2 = v && BridgeService.DEBUG_ON; apply(); return true; }}));
-            ui.row(can, "Опыт B: названия дорог", "Тестовый текст «ТЕ» / «СТ» в кадр 0x38F", null,
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ROAD, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ROAD, v).apply(); HudOut.EXP_ROAD = v && BridgeService.DEBUG_ON; apply(); return true; }}));
-            ui.row(can, "Опыт C: время до цели", "Оценка по дистанции до цели при 40 км/ч, кадр 0x339", null,
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ETA, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ETA, v).apply(); HudOut.EXP_ETA = v && BridgeService.DEBUG_ON; apply(); return true; }}));
-            ui.row(can, "Опыт D: названия латиницей", "«AB» / «CD» вместо кириллицы, кадр 0x38F", null,
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_LAT, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_EXP_LAT, v).apply(); HudOut.EXP_LATIN = v && BridgeService.DEBUG_ON; apply(); return true; }}));
-            ui.row(can, "Опыт E: статус навигации 1 перед 2/3", "Как «Карта» при подключении к серверу навигации", null,
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_ST1, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_EXP_ST1, v).apply(); HudOut.EXP_ST1 = v && BridgeService.DEBUG_ON; apply(); return true; }}));
-            ui.row(can, "Опыт F: журнал реакции приборки", "Только чтение: кадры ICM и отметки передач в icmtrace.txt", null,
+            can.addView(ui.text("Журнал приборки работает только при включённой отладке и идущем ведении.", 16, ui.warn, false));
+            ui.row(can, "Журнал реакции приборки", "Только чтение: кадры ICM и отметки передач в icmtrace.txt", null,
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_EXP_TRACE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_EXP_TRACE, v).apply(); HudOut.EXP_TRACE = v && BridgeService.DEBUG_ON; apply(); return true; }}));
             leftCol.addView(can);
@@ -1247,11 +1203,6 @@ public class MainActivity extends Activity {
     }
 
     /** Подробный журнал — только в режиме отладки. */
-    private void xRow(LinearLayout parent, String title, String sub, final String key) {
-        ui.row(parent, title, sub, ui.toggle(mPrefs.getBoolean(key, false), new Ui.BoolCb() { public boolean on(boolean v) {
-            mPrefs.edit().putBoolean(key, v).apply(); apply(); return true; }}));
-    }
-
     private String buildLog() {
         StringBuilder sb = new StringBuilder();
         sb.append("-- ЖУРНАЛ ПЕРЕКЛЮЧЕНИЙ (последние 40) --\n").append(BridgeService.journal()).append('\n');
@@ -1295,8 +1246,7 @@ public class MainActivity extends Activity {
         sb.append("-- ИСТОЧНИК --\n");
         sb.append(src ? "ВКЛ" : "выкл")
           .append("  послано ").append(BridgeService.SRC_SENT)
-          .append("  адресат: ").append(BridgeService.PEER.isEmpty() ? "broadcast" : BridgeService.PEER)
-          .append(BridgeService.TEST_OFFSET ? "   [СДВИГ +1км]" : "").append('\n');
+          .append("  адресат: ").append(BridgeService.PEER.isEmpty() ? "broadcast" : BridgeService.PEER).append('\n');
         sb.append("-- ПРИЁМНИК (арбитр) --\n");
         if (sink) {
             long age = (BridgeService.LAST_PKT_MS == 0) ? -1
@@ -1424,18 +1374,6 @@ public class MainActivity extends Activity {
         sb.append("озвучка: ").append(mPrefs.getBoolean(BridgeService.K_TTS, false) ? "ВКЛ" : "выкл")
           .append("   TTS: ").append(TtsAnnouncer.status).append('\n');
         sb.append("удержание финиша: ").append(mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7)).append(" с\n");
-
-        sb.append("\n—— ХОСТ YANGO (Car App, бокс) ——\n");
-        sb.append("режим: ").append(mPrefs.getBoolean(BridgeService.K_HOST, false) ? "ВКЛ" : "выкл")
-          .append("   пакет: ").append(YangoHost.pkg.isEmpty() ? "—" : YangoHost.pkg).append('\n');
-        sb.append("состояние: ").append(YangoHost.state).append('\n');
-        sb.append("бинд: ").append(YangoHost.bound ? "да" : "нет")
-          .append("   рукопожатие: ").append(YangoHost.handshakeOk ? "ок" : "нет")
-          .append("   навигация: ").append(YangoHost.navStarted ? "идёт" : "нет").append('\n');
-        sb.append("TEMPLATE_RENDERER у нас: ").append(YangoHost.permHeld ? "есть" : "НЕТ").append('\n');
-        sb.append("Trip получено: ").append(YangoHost.tripCount).append('\n');
-        if (!YangoHost.lastErr.isEmpty()) sb.append("ошибка: ").append(YangoHost.lastErr).append('\n');
-        sb.append("последний Trip:\n").append(YangoHost.lastTripText).append('\n');
 
         sb.append("\n—— ДИАГ-КАНАЛ ——\n");
         sb.append("diag принято: ").append(BridgeService.DIAG_RX_CNT);

@@ -52,11 +52,9 @@ public class BridgeService extends Service {
     public static final String K_SRC    = "src_on";
     public static final String K_SINK   = "sink_on";
     public static final String K_PEER   = "peer_ip";
-    public static final String K_OFFSET = "test_offset";
     public static final String K_SPD_CORR = "spd_corr_kmh";   // поправка скорости на боксе, км/ч
     public static final String K_NEAR_COEF = "near_coef_pct"; // коэффициент пройденного пути в ближнем режиме, %
     public static final String K_DIST_OFS = "hud_dist_ofs";   // поправка дистанции на HUD, м (например -30)
-    public static final String K_SMOOTH = "smooth";
     public static final String K_SMOOTH_LVL = "smooth_lvl";  // 0 выкл, 1 мягкое, 2 среднее, 3 полное
     public static final String K_OVERLAY = "overlay_on";     // плавающая плашка поверх окон
     public static final String K_OVL_X   = "overlay_x";
@@ -66,10 +64,7 @@ public class BridgeService extends Service {
     public static final String K_SRC_MODE = "src_mode";        // AUTO / CAR (только ГУ) / BOX (только бокс)
     public static final String K_NEAR_ON  = "near_on";         // ближний режим: считать дистанцию до манёвра самим
     public static final String K_NEAR_THR = "near_thr_m";      // порог входа в ближний режим, м
-    // Опыты со скоростью в Yango (по умолчанию выключены, включаются в настройках бокса)
-    public static final String K_X_PATIENT = "x_patient", K_X_HOLD = "x_hold", K_X_FULLHYB = "x_fullhyb",
-                               K_X_GMSPING = "x_gmsping", K_X_NETFULL = "x_netfull", K_X_HIDEGNSS = "x_hidegnss";
-    // Опыты ГУ: дистанция по метру в ближнем режиме; скорость наружу «как на приборке» (путь всегда по реальной скорости)
+    // Настройки ГУ: плавный отсчёт метров в ближнем режиме; скорость в навигаторе «как на приборке» (путь всегда по реальной скорости)
     public static final String K_X_NEAR1M = "x_near1m", K_X_ICMSPD = "x_icmspd";
     public static volatile boolean X_NEAR1M = false, X_ICMSPD = false;
     public static final String K_X_SNAPDN = "x_snapdn";   // опыт: в ближнем режиме подтягивать нашу дистанцию вниз к Yango
@@ -129,10 +124,9 @@ public class BridgeService extends Service {
     public static volatile int NMEA_SPD = 0;
     private final NmeaBridge mNmea = new NmeaBridge();
     public static volatile boolean CAN_ON_BOX = true;
-    public static volatile boolean X_HIDEGNSS = false;
     private long mHookCfgRt = 0;
     private float mLastGoodBrg = -1f; private long mLastGoodBrgRt = 0;
-    /** Передать хуку в Yango настройку «скрывать настоящий GNSS» (раз в 10 с и сразу при смене). */
+    /** Сообщить хуку в Yango, что скрывать настоящий GNSS не нужно (опыт убран; сбрасывает старое значение в хуке). Раз в 10 с. */
     private void sendHookCfg(boolean force) {
         try {
             long now = SystemClock.elapsedRealtime();
@@ -140,13 +134,11 @@ public class BridgeService extends Service {
             mHookCfgRt = now;
             Intent i = new Intent("com.gs8.navtbox.HOOK_CFG");
             i.setPackage("com.yango.maps.android");
-            i.putExtra("gnss", X_HIDEGNSS);
+            i.putExtra("gnss", false);
             sendBroadcast(i);
         } catch (Throwable ignore) {}
     }
-    public static volatile boolean X_PATIENT = false, X_HOLD = false, X_FULLHYB = false, X_GMSPING = false, X_NETFULL = false;
-    private volatile boolean mBoxFeed = false;      // FULLHYB: ГУ плох, mock остаётся, подаём координаты бокса + скорость CAN
-    private long mGmsPingRt = 0;
+    private volatile boolean mBoxFeed = false;      // ГУ плох, mock остаётся, подаём координаты бокса + скорость CAN
     private static final java.util.ArrayDeque<String> JOURNAL = new java.util.ArrayDeque<>();
     static synchronized void jr(String msg) {
         JOURNAL.addLast(new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date()) + " " + msg);
@@ -157,11 +149,11 @@ public class BridgeService extends Service {
         for (String l : JOURNAL) b.append(l).append('\n');
         return b.length() == 0 ? "(пусто)\n" : b.toString();
     }
-    private long staleMs()   { return X_PATIENT ? 8000L : STALE_MS; }
-    private float accMax()   { return X_PATIENT ? 40f : ACC_MAX; }
-    private int minSats()    { return X_PATIENT ? 3 : MIN_SATS; }
-    private int downStreak() { return X_PATIENT ? 8 : DOWN_STREAK; }
-    private long extraMaxMs(){ return X_HOLD ? 6000L : EXTRA_MAX_MS; }
+    private long staleMs()   { return STALE_MS; }
+    private float accMax()   { return ACC_MAX; }
+    private int minSats()    { return MIN_SATS; }
+    private int downStreak() { return DOWN_STREAK; }
+    private long extraMaxMs(){ return EXTRA_MAX_MS; }
 
     public static final String K_MOCK_STICKY = "mock_sticky";  // не снимать mock при потере/ухудшении фида ГУ
     public static final String K_DEBUG = "debug_on";           // режим отладки (логи, кадры, диаг-канал); по умолчанию выкл
@@ -177,13 +169,7 @@ public class BridgeService extends Service {
     public static final String K_TTS_CH  = "tts_channel";      // канал озвучки: MEDIA / NAV / ACC
     public static final String K_NEAR_ZERO_S = "near_zero_hold_s"; // сколько держать «0 м» после манёвра, сек
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
-    public static final String K_HOST    = "host_on";          // хост androidx.car.app (Yango), бокс
-    public static final String K_EXP_ST2  = "exp_navst2";      // опыт приборки A: статус навигации 2, затем 3 (ГУ)
-    public static final String K_EXP_ROAD = "exp_road";        // опыт приборки B: названия дорог (ГУ)
-    public static final String K_EXP_LAT  = "exp_latin";       // опыт D: названия латиницей
-    public static final String K_EXP_ST1  = "exp_navst1";      // опыт E: статус навигации 1 при подключении
     public static final String K_EXP_TRACE = "exp_trace";      // опыт F: журнал кадров ICM (только чтение)
-    public static final String K_EXP_ETA  = "exp_eta";         // опыт приборки C: время до цели (ГУ)
     public static final String K_SCAP    = "scap_on";          // сбор кадров экрана (бокс), диагностика
     public static final String K_SCREEN  = "screen_cv_on";     // манёвры по скриншоту (CV), бокс
     public static final String K_SPEED_SOURCE = "speed_source"; // GPS / AUTO_CAN — источник скорости (ГУ)
@@ -233,7 +219,6 @@ public class BridgeService extends Service {
     public static volatile float   RAW_SPD = -1f;   // сырая скорость из пакета ГУ (до модели), м/с
     public static volatile double  CAR_LAT = 0, CAR_LON = 0;
     public static volatile long    LAST_PKT_MS = 0;
-    public static volatile boolean TEST_OFFSET = false;
     public static volatile int     SPD_CORR_KMH = 0;   // км/ч, прибавляется к скорости от ГУ (виджет и Yango), только при движении
     public static volatile int     NEAR_COEF_PCT = 0;  // % к пройденному пути ближнего режима (напр. -6: приборка завышает скорость)
     public static volatile boolean NEAR_ON = true;     // false: HUD показывает дистанцию Yango как есть
@@ -265,7 +250,6 @@ public class BridgeService extends Service {
     public static volatile boolean TTS_ON = false;     // озвучивать манёвры (сторона ГУ)
     public static volatile int     NEAR_ZERO_S = 5;    // держать «0 м» после манёвра столько секунд, затем HUD гасим до нового манёвра
     public static volatile int     FINISH_HOLD_S = 7;  // держать «финиш» на HUD столько секунд
-    public static volatile boolean HOST_ON = false;   // хост Yango (Car App) на боксе
     public static volatile int     BNAV_TX = 0, BNAV_RX_CNT = 0;   // счётчики манёвров моста
     public static volatile int     BNAV_TBT = 0, BNAV_DIST = -1, BNAV_DEST = -1;
     public static volatile float   BNAV_SPD = 0f;     // скорость из пакета (экстраполяция)
@@ -338,7 +322,6 @@ public class BridgeService extends Service {
     private HudOut mHudOut;
     private volatile Location mLastSrcLoc;   // последний фикс источника (ГУ), для частой пересылки CAN-скорости
     private TtsAnnouncer mTts;
-    private YangoHost mYangoHost;
     private long mFinishLatchUntil = 0;
     private int  mLastTbt = 0, mLastDist = -1, mLastDest = -1;
     private StockNavGuard mStockGuard;
@@ -420,10 +403,7 @@ public class BridgeService extends Service {
         autoDetectPeerFromGateway(); // на ГУ сразу подставляем реальный IP бокса (он же gateway), без ручного ввода
         DEBUG_ON      = mPrefs.getBoolean(K_DEBUG, false);
         // все эмуляции и экспериментальное работают только при включённой отладке; иначе принудительно выключены
-        if (!DEBUG_ON) mPrefs.edit().putBoolean(K_OFFSET, false).putBoolean(K_HOST, false).putBoolean(K_SCAP, false)
-            .putBoolean(K_EXP_ST2, false).putBoolean(K_EXP_ROAD, false).putBoolean(K_EXP_ETA, false)
-            .putBoolean(K_EXP_LAT, false).putBoolean(K_EXP_ST1, false).putBoolean(K_EXP_TRACE, false).apply();
-        TEST_OFFSET = DEBUG_ON && mPrefs.getBoolean(K_OFFSET, false);
+        if (!DEBUG_ON) mPrefs.edit().putBoolean(K_SCAP, false).putBoolean(K_EXP_TRACE, false).apply();
         HUD_DIST_OFS = mPrefs.getInt(K_DIST_OFS, 0);
         SPD_CORR_KMH = mPrefs.getInt(K_SPD_CORR, 0);
         NEAR_COEF_PCT = mPrefs.getInt(K_NEAR_COEF, 0);
@@ -435,10 +415,6 @@ public class BridgeService extends Service {
         ARB_MODE    = mPrefs.getString(K_ARB_MODE, "HU");
         SRC_MODE    = mPrefs.getString(K_SRC_MODE, "AUTO");
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
-        X_PATIENT = mPrefs.getBoolean(K_X_PATIENT, false); X_HOLD = mPrefs.getBoolean(K_X_HOLD, false);
-        X_FULLHYB = mPrefs.getBoolean(K_X_FULLHYB, false); X_GMSPING = mPrefs.getBoolean(K_X_GMSPING, false);
-        X_NETFULL = mPrefs.getBoolean(K_X_NETFULL, false);
-        X_HIDEGNSS = mPrefs.getBoolean(K_X_HIDEGNSS, false);
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
         NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
         NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
@@ -451,14 +427,8 @@ public class BridgeService extends Service {
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         NEAR_ZERO_S = Math.max(1, Math.min(15, mPrefs.getInt(K_NEAR_ZERO_S, 5)));
-        HOST_ON       = DEBUG_ON && mPrefs.getBoolean(K_HOST, false);
         Dbg.enabled   = DEBUG_ON;
         SCAP_ON       = DEBUG_ON && mPrefs.getBoolean(K_SCAP, false);
-        HudOut.EXP_STATUS2 = DEBUG_ON && mPrefs.getBoolean(K_EXP_ST2, false);
-        HudOut.EXP_ROAD    = DEBUG_ON && mPrefs.getBoolean(K_EXP_ROAD, false);
-        HudOut.EXP_ETA     = DEBUG_ON && mPrefs.getBoolean(K_EXP_ETA, false);
-        HudOut.EXP_LATIN   = DEBUG_ON && mPrefs.getBoolean(K_EXP_LAT, false);
-        HudOut.EXP_ST1     = DEBUG_ON && mPrefs.getBoolean(K_EXP_ST1, false);
         HudOut.EXP_TRACE   = DEBUG_ON && mPrefs.getBoolean(K_EXP_TRACE, false);
         SCREEN_ON     = mPrefs.getBoolean(K_SCREEN, false);
         SPEED_SOURCE  = mPrefs.getString(K_SPEED_SOURCE, "GPS");
@@ -628,7 +598,7 @@ public class BridgeService extends Service {
 
     // ---------------------------------------------------------------- источник
     private void sendUdp(Location loc) {
-        final double lat = loc.getLatitude() + (TEST_OFFSET ? 0.009 : 0.0);
+        final double lat = loc.getLatitude();
         final double lon = loc.getLongitude();
         final float  acc = loc.hasAccuracy() ? loc.getAccuracy() : 5f;
         final double alt = loc.hasAltitude() ? loc.getAltitude() : 0.0;
@@ -993,7 +963,7 @@ public class BridgeService extends Service {
         // Скорость с машины на боксе: ГУ как источник координат негоден, но скорость CAN идёт — держим mock
         // и подаём координаты бокса со скоростью машины (иначе Yango берёт доплеровскую скорость слабого GNSS бокса).
         final boolean boxCan = CAN_ON_BOX && canSpeedFresh() && (now - mLastOwnFixRtMs) < staleMs();
-        final boolean keepMock = X_FULLHYB || boxCan;
+        final boolean keepMock = boxCan;
 
         if (!MOCK_ACTIVE && preferHU && mUpCnt >= UP_STREAK) {
             setMock(true);
@@ -1024,8 +994,6 @@ public class BridgeService extends Service {
                 if (!mBoxFeed) { mBoxFeed = true; REASON = "ГУ плох -> mock остаётся, координаты бокса + скорость CAN"; jr(REASON); notifyUpdate(); }
             } else if (preferHU && mBoxFeed) { mBoxFeed = false; jr("ГУ снова годен -> координаты ГУ"); }
         } else if (mBoxFeed) mBoxFeed = false;
-        // Опыт GMSPING: раз в 30 с подтверждать режим mock в Google fused (на случай, если Play Services его сбросили)
-        if (X_GMSPING && (MOCK_ACTIVE || HYBRID_SPD) && now - mGmsPingRt > 30000) { mGmsPingRt = now; gmsMockMode(true); }
         // Скорость «с машины» (CAN) не должна пропадать при откате координат на бокс: если ГУ слал скорость от CAN
         // и она свежая, а координаты уже свои (PASS) — подаём в GMS fused фикс бокса со скоростью машины.
         boolean wantHybrid = !MOCK_ACTIVE && canSpeedFresh();
@@ -1198,7 +1166,7 @@ public class BridgeService extends Service {
         c.setLatitude(b.getLatitude());
         c.setLongitude(b.getLongitude());
         if (b.hasAltitude()) c.setAltitude(b.getAltitude());
-        boolean coarse = !X_NETFULL && LocationManager.NETWORK_PROVIDER.equals(prov);   // network ведёт себя как настоящие вышки
+        boolean coarse = LocationManager.NETWORK_PROVIDER.equals(prov);   // network ведёт себя как настоящие вышки
         // Настоящий network-фикс (вышки/Wi-Fi) не несёт скорости и курса и грубый (десятки-сотни метров).
         // Если отдавать в network такой же точный фикс со скоростью, Yango начинает считать его «скоростью
         // от вышек» и после первых секунд бросает GPS-скорость. Поэтому network делаем грубым и без скорости.
@@ -1288,23 +1256,12 @@ public class BridgeService extends Service {
 
     // Манёвры: бокс (SINK) читает уведомление и шлёт на ГУ; ГУ (где есть MeterController)
     // принимает и рисует на HUD через MapBus. Разбор уведомления — NavNotificationListener.
-    private static final String[] NAV_PKGS = {
-        "com.yango.maps.android", "ru.yandex.yandexnavi", "ru.yandex.yandexmaps"
-    };
-    /** Первый установленный навигатор из известных (для хоста Car App). null — нет. */
-    private String installedNavPackage() {
-        for (String p : NAV_PKGS) {
-            try { getPackageManager().getPackageInfo(p, 0); return p; } catch (Exception ignore) {}
-        }
-        return null;
-    }
-
     private void applyNav() {
         startNavRx();                               // слушаем манёвры (ГУ использует, бокс игнорит)
         startDiagRx();                              // диаг-журнал от второго устройства
         startFrameRx();                             // приём кадров экрана (ГУ пишет в files/frames)
         HUD_OUT = mPrefs.getBoolean(K_HUD, false);
-        if ((HUD_OUT || HudOut.expAny()) && mHudOut == null && HudOut.hasMeter(this)) {
+        if (HUD_OUT && mHudOut == null && HudOut.hasMeter(this)) {
             mHudOut = new HudOut();
             mHudOut.init(this);
         }
@@ -1316,15 +1273,6 @@ public class BridgeService extends Service {
         boolean wantCan = HudOut.hasMeter(this) && ("AUTO_CAN".equals(SPEED_SOURCE) || HudOut.EXP_TRACE) && CanBridge.hasCanService(this);
         if (wantCan && !CanBridge.listening) CAN.startListening(this);
         else if (!wantCan && CanBridge.listening) CAN.stopListening();
-        // хост Yango (Car App) — на боксе, где установлен навигатор
-        if (HOST_ON) {
-            if (mYangoHost == null) {
-                String np = installedNavPackage();
-                if (np != null) { mYangoHost = new YangoHost(); mYangoHost.start(this, np); }
-            }
-        } else if (mYangoHost != null) {
-            mYangoHost.stop(); mYangoHost = null;
-        }
         if (!mNavTickOn) { mNavTickOn = true; mH.postDelayed(mNavTick, NAV_TICK_MS); }
     }
 
@@ -1448,9 +1396,6 @@ public class BridgeService extends Service {
                 sendUdp(mLastSrcLoc);
             }
 
-            // ГУ: опыты приборки при выключенных манёврах на HUD (ведёт штатная «Карта»): только дописываем свои поля
-            if (!HUD_OUT && mHudOut != null && HudOut.expAny() && DEBUG_ON) mHudOut.showExtrasOnly();
-
             // ГУ: рисуем / держим финиш / гасим
             if (HUD_OUT && mHudOut != null) {
                 // подавляем штатное ведение, чтобы «Карта» не конфликтовала за приборку
@@ -1548,15 +1493,12 @@ public class BridgeService extends Service {
     }
 
     /** Свежайший манёвр из двух источников на боксе: уведомление (фон) + экран (перед. план). */
-    /** Выключить отладку и все эмуляции/эксперименты (тест сдвига, хост Yango, сбор кадров). */
+    /** Выключить отладку и все эксперименты (сбор кадров, журнал приборки). */
     public void disableDebugAll() {
-        mPrefs.edit().putBoolean(K_DEBUG, false).putBoolean(K_OFFSET, false).putBoolean(K_HOST, false)
-             .putBoolean(K_SCAP, false).putBoolean(K_EXP_ST2, false).putBoolean(K_EXP_ROAD, false).putBoolean(K_EXP_ETA, false)
-             .putBoolean(K_EXP_LAT, false).putBoolean(K_EXP_ST1, false).putBoolean(K_EXP_TRACE, false)
+        mPrefs.edit().putBoolean(K_DEBUG, false).putBoolean(K_SCAP, false).putBoolean(K_EXP_TRACE, false)
              .putLong(K_DEBUG_UNTIL, 0).apply();
-        HudOut.EXP_STATUS2 = false; HudOut.EXP_ROAD = false; HudOut.EXP_ETA = false;
-        HudOut.EXP_LATIN = false; HudOut.EXP_ST1 = false; HudOut.EXP_TRACE = false;
-        DEBUG_ON = false; Dbg.enabled = false; TEST_OFFSET = false; HOST_ON = false; SCAP_ON = false;
+        HudOut.EXP_TRACE = false;
+        DEBUG_ON = false; Dbg.enabled = false; SCAP_ON = false;
         apply();
     }
 
@@ -1833,7 +1775,6 @@ public class BridgeService extends Service {
         if (mStockGuard != null) { try { mStockGuard.unbind(); } catch (Exception ignore) {} mStockGuard = null; }
         if (mTts != null) { try { mTts.shutdown(); } catch (Exception ignore) {} mTts = null; }
         if (CanBridge.listening) { try { CAN.stopListening(); } catch (Exception ignore) {} }
-        if (mYangoHost != null) { try { mYangoHost.stop(); } catch (Exception ignore) {} mYangoHost = null; }
         try { ScreenNavReader.stop(); } catch (Throwable ignore) {}
         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
     }
