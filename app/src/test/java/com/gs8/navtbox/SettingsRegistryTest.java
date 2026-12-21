@@ -61,4 +61,40 @@ public class SettingsRegistryTest {
         for (CfgSchema.Def d : CfgSchema.ALL)
             assertEquals("значение по умолчанию вне диапазона: " + d.key, null, CfgSchema.validate(d, d.dflt));
     }
+
+    @Test public void dependenciesAreConsistent() throws Exception {
+        Set<String> src = keysInSources();
+        Set<String> inAll = new HashSet<>();
+        java.util.Map<String, Integer> pos = new java.util.HashMap<>();
+        for (int i = 0; i < CfgSchema.ALL.length; i++) { inAll.add(CfgSchema.ALL[i].key); pos.put(CfgSchema.ALL[i].key, i); }
+        Set<String> kids = new HashSet<>();
+        for (String[] d : CfgSchema.DEPS) {
+            assertEquals("строка DEPS: дочерняя, родительская", 2, d.length);
+            assertTrue("дубль дочерней в DEPS: " + d[0], kids.add(d[0]));
+            assertTrue("нет ключа в коде: " + d[0], src.contains(d[0]));
+            assertTrue("нет ключа в коде: " + d[1], src.contains(d[1]));
+            for (CfgSchema.Def a : CfgSchema.ALL)
+                if (a.key.equals(d[1])) assertEquals("родитель должен быть булевым: " + d[1], CfgSchema.B, a.type);
+            if (inAll.contains(d[0])) {
+                assertTrue("дочерняя управляется с бокса, родитель тоже обязан: " + d[1], inAll.contains(d[1]));
+                assertTrue("родитель должен идти в ALL раньше дочерней: " + d[0], pos.get(d[1]) < pos.get(d[0]));
+            }
+            String p = d[1]; int guard = 0;
+            while (p != null) { assertTrue("цикл в DEPS: " + d[0], guard++ < 10); p = CfgSchema.parentOf(p); }
+        }
+    }
+
+    @Test public void enabledFollowsChain() {
+        final java.util.Map<String, Boolean> v = new java.util.HashMap<>();
+        CfgSchema.BoolVals vals = new CfgSchema.BoolVals() { public Boolean on(String k) { return v.get(k); } };
+        assertTrue("без данных не блокируем", CfgSchema.enabled(BridgeService.K_X_SNAPMOVE, vals));
+        v.put(BridgeService.K_X_SNAPDN, true); v.put(BridgeService.K_NEAR_ON, false);
+        assertTrue("ближний режим выключен: подтяжка серая", !CfgSchema.enabled(BridgeService.K_X_SNAPDN, vals));
+        assertTrue("цепочка: на ходу серая, раз выключен ближний режим", !CfgSchema.enabled(BridgeService.K_X_SNAPMOVE, vals));
+        v.put(BridgeService.K_NEAR_ON, true);
+        assertTrue(CfgSchema.enabled(BridgeService.K_X_SNAPMOVE, vals));
+        v.put(BridgeService.K_X_SNAPDN, false);
+        assertTrue("подтяжка выключена: на ходу серая", !CfgSchema.enabled(BridgeService.K_X_SNAPMOVE, vals));
+        assertTrue("независимая настройка всегда доступна", CfgSchema.enabled(BridgeService.K_X_ICMSPD, vals));
+    }
 }
