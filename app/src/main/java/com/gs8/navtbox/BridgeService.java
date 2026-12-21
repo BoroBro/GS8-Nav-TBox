@@ -74,6 +74,8 @@ public class BridgeService extends Service {
     public static volatile boolean X_NEAR1M = false, X_ICMSPD = false;
     public static final String K_X_SNAPDN = "x_snapdn";   // опыт: в ближнем режиме подтягивать нашу дистанцию вниз к Yango
     public static volatile boolean X_SNAPDN = false;
+    public static final String K_X_SNAPMOVE = "x_snapmove";   // опыт: подтяжка к Yango и на ходу с малым порогом (3 м), вместе с x_snapdn
+    public static volatile boolean X_SNAPMOVE = false;
     public static final String K_X_FASTSCAN = "x_fastscan";   // опыт: чаще снимать экран Yango у манёвра
     public static volatile boolean X_FASTSCAN = false;
     /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
@@ -444,7 +446,7 @@ public class BridgeService extends Service {
         NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
         LOC_OUT = Math.max(0, Math.min(3, mPrefs.getInt(K_LOC_OUT, LOC_AS_IS)));
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
-        X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false);
+        X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false); X_SNAPMOVE = mPrefs.getBoolean(K_X_SNAPMOVE, false);
         X_FASTSCAN = mPrefs.getBoolean(K_X_FASTSCAN, false);
         sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
@@ -1395,13 +1397,13 @@ public class BridgeService extends Service {
                 // Опыт: Yango уже показывает меньше нашей оценки (ошибка координат/пути) — приравниваемся ВНИЗ, никогда не вверх.
                 // Стоим (v<0.3 м/с): Yango выровнялся по GPS, берём при разнице >=3 м; едем: >=8 м (округление Yango, запаздывание экрана
                 // даёт только завышенное значение, поэтому безопасно). Должно держаться 0,7 с (защита от ошибки CV), в ноль не подтягиваем (srcD>=5).
+                // x_snapmove: на ходу тот же малый порог (3 м) и держим 0,5 с; наша оценка <= Yango — не трогаем
                 float vs = nearSpeedMs();
-                float gap = mNearEst - srcD;
-                boolean stopped = vs >= 0f && vs < 0.3f;
-                if (srcD >= 5 && gap >= (stopped ? 3f : 8f)) {
+                boolean stopped = NearSnap.stopped(vs);
+                if (NearSnap.candidate(mNearEst, srcD, vs, X_SNAPMOVE)) {
                     if (mSnapSince == 0) mSnapSince = now;
-                    if (now - mSnapSince >= 700) {
-                        Log.i(TAG, "near: подтяжка к Yango " + Math.round(mNearEst) + " -> " + srcD + (stopped ? " (стоим)" : ""));
+                    if (now - mSnapSince >= NearSnap.holdMs(stopped, X_SNAPMOVE)) {
+                        Log.i(TAG, "near: подтяжка к Yango " + Math.round(mNearEst) + " -> " + srcD + (stopped ? " (стоим)" : " (на ходу)"));
                         mNearEst = srcD; mSnapSince = 0;
                     }
                 } else mSnapSince = 0;
