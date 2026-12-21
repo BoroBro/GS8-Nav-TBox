@@ -81,6 +81,14 @@ public class BridgeService extends Service {
     public static volatile boolean NMEA_BRIDGE = false;
     /** Бокс: какая скорость идёт в NMEA моста: 0 как есть, 1 истинная CAN, 2 CAN по таблице приборки. По умолчанию 0. */
     public static final String K_NMEA_SPD = "nmea_spd";
+    /** Бокс: куда отдавать координаты/скорость ГУ потребителям. 0 как раньше (mock по арбитру + мост по nmea_bridge), 1 только mock (мост молчит), 2 только x7_gps (mock и GMS-mock не подаём, мост включён). */
+    public static final String K_LOC_OUT = "loc_out";
+    public static final int LOC_AS_IS = 0, LOC_MOCK = 1, LOC_X7 = 2;
+    public static volatile int LOC_OUT = LOC_AS_IS;
+    /** Включён ли мост NMEA с учётом режима источника. */
+    static boolean bridgeWanted(int locOut, boolean nmeaBridge) { return locOut == LOC_X7 || (locOut == LOC_AS_IS && nmeaBridge); }
+    /** Разрешено ли подавать mock (платформенный и GMS) в этом режиме. */
+    static boolean mockAllowed(int locOut) { return locOut != LOC_X7; }
     public static volatile int NMEA_SPD = 0;
     private final NmeaBridge mNmea = new NmeaBridge();
     public static volatile boolean CAN_ON_BOX = true;
@@ -397,6 +405,7 @@ public class BridgeService extends Service {
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
         NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
         NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
+        LOC_OUT = Math.max(0, Math.min(2, mPrefs.getInt(K_LOC_OUT, LOC_AS_IS)));
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
         X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false);
         sendHookCfg(true);
@@ -883,18 +892,24 @@ public class BridgeService extends Service {
         Location l = mCarLoc;
         long now = SystemClock.elapsedRealtime();
         long age = (LAST_PKT_MS == 0 || l == null) ? -1 : now - LAST_PKT_MS;
-        if (l == null) { mNmea.tick(NMEA_BRIDGE, 0, 0, 0, 0, 0, 0, -1, now, System.currentTimeMillis()); return; }
+        if (l == null) { mNmea.tick(bridgeWanted(LOC_OUT, NMEA_BRIDGE), 0, 0, 0, 0, 0, 0, -1, now, System.currentTimeMillis()); return; }
         long canAge = mCanSpdRtMs > 0 ? now - mCanSpdRtMs : -1;
         float spd = NmeaBridge.pickSpeed(NMEA_SPD, CAR_SPD, mCanSpdMs, canAge);
         NmeaBridge.spdNote = (spd == CAR_SPD ? "скорость пакета ГУ " : (NMEA_SPD == NmeaBridge.SPD_CLUSTER ? "CAN по приборке " : "CAN "))
                 + String.format(Locale.US, "%.1f км/ч", spd * 3.6f);
-        mNmea.tick(NMEA_BRIDGE, l.getLatitude(), l.getLongitude(), spd, l.getBearing(), CAR_ACC, CAR_SATS,
+        mNmea.tick(bridgeWanted(LOC_OUT, NMEA_BRIDGE), l.getLatitude(), l.getLongitude(), spd, l.getBearing(), CAR_ACC, CAR_SATS,
                 age, now, System.currentTimeMillis());
     }
 
     private void evaluate() {
         long now = SystemClock.elapsedRealtime();
         long age = (LAST_PKT_MS == 0) ? Long.MAX_VALUE : (now - LAST_PKT_MS);
+        if (!mockAllowed(LOC_OUT)) {             // режим «x7_gps»: mock не подаём, потребители читают нативный gps-провайдер (его кормит мост)
+            mUpCnt = 0; mDownCnt = 0;
+            if (MOCK_ACTIVE || mProviderAdded || HYBRID_SPD) { mBoxFeed = false; setMock(false); notifyUpdate(); }
+            if (!"x7_gps".equals(REASON)) { REASON = "x7_gps"; notifyUpdate(); }
+            return;
+        }
         // Жёсткие режимы выбора источника (AUTO ниже — прежняя логика арбитра)
         if ("BOX".equals(SRC_MODE)) {            // только бокс: mock не нужен, всегда свой GPS
             mUpCnt = 0; mDownCnt = 0;
@@ -1059,12 +1074,14 @@ public class BridgeService extends Service {
     }
 
     private void setHybrid(boolean on) {
+        if (on && !mockAllowed(LOC_OUT)) return;
         if (HYBRID_SPD == on) return;
         HYBRID_SPD = on;
         gmsMockMode(on);
     }
 
     private void setMock(boolean on) {
+        if (on && !mockAllowed(LOC_OUT)) return;    // режим «x7_gps»: mock запрещён
         if (HYBRID_SPD) { HYBRID_SPD = false; if (!on) gmsMockMode(false); }   // при включении mock режим GMS не мигаем (он включится ниже)
         if (on == MOCK_ACTIVE && on == mProviderAdded) return;
         if (on) {

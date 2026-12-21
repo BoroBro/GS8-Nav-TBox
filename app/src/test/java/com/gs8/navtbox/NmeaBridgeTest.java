@@ -85,4 +85,17 @@ public class NmeaBridgeTest {
         assertEquals(24f / 3.6f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 0f, 20f / 3.6f, 100), 1e-4);
         assertEquals(107f / 3.6f, NmeaBridge.pickSpeed(NmeaBridge.SPD_CLUSTER, 0f, 100f / 3.6f, 100), 1e-4);
     }
+
+    @Test public void locOutModesRouteBridgeAndMock() {
+        // по умолчанию («как сейчас») поведение прежнее: мост по своему переключателю, mock разрешён
+        assertFalse(BridgeService.bridgeWanted(BridgeService.LOC_AS_IS, false));
+        assertTrue(BridgeService.bridgeWanted(BridgeService.LOC_AS_IS, true));
+        assertTrue(BridgeService.mockAllowed(BridgeService.LOC_AS_IS));
+        // только mock: мост молчит даже при включённом nmea_bridge
+        assertFalse(BridgeService.bridgeWanted(BridgeService.LOC_MOCK, true));
+        assertTrue(BridgeService.mockAllowed(BridgeService.LOC_MOCK));
+        // только x7_gps: мост включён принудительно, mock запрещён
+        assertTrue(BridgeService.bridgeWanted(BridgeService.LOC_X7, false));
+        assertFalse(BridgeService.mockAllowed(BridgeService.LOC_X7));
+    }
 }

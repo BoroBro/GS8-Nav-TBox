@@ -884,6 +884,9 @@ public class MainActivity extends Activity {
             gap(leftCol);
             LinearLayout nb = ui.group("Мост NMEA (экспериментально)");
             nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
+            ui.row(nb, "Источник для потребителей", "Как сейчас: mock по арбитру, мост по переключателю ниже (по умолчанию). Mock: только mock-провайдер, мост молчит. x7_gps: mock и GMS-mock не подаём вообще, мост включён принудительно (нужен демон gpsbridge; приложение mock-провайдером назначать не нужно). Переключение откатывается выбором «Как сейчас»",
+                ui.segment(new String[]{"Как сейчас", "Mock", "x7_gps"}, mPrefs.getInt(BridgeService.K_LOC_OUT, 0), new Ui.IntCb() { public void on(int v) {
+                    mPrefs.edit().putInt(BridgeService.K_LOC_OUT, v).apply(); BridgeService.LOC_OUT = v; apply(); }}));
             ui.row(nb, "Слать фикс ГУ демону gpsbridge", "Статус ниже обновляется на этой вкладке", ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_BRIDGE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_NMEA_BRIDGE, v).apply(); BridgeService.NMEA_BRIDGE = v; apply(); return true; }}));
             ui.row(nb, "Скорость в мосте", "Как есть: скорость пакета ГУ (по умолчанию). CAN: истинная скорость машины без сглаживания. Приборка: CAN по таблице приборки (включайте только если на ГУ выключено «Скорость наружу как на приборке», иначе поправка удвоится). Скорость CAN идёт, только если на ГУ источник скорости «С машины (CAN)». Курс не меняется",
