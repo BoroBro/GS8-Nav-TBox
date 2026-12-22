@@ -36,6 +36,7 @@
 | | Скорость в навигаторе как на приборке (бывш. «Скорость наружу…»; SCHEMA 2) | x_icmspd |
 | | Подтягивать дистанцию к Yango (опыт, SCHEMA 3) | x_snapdn |
 | | Подтяжка к Yango и на ходу (опыт, SCHEMA 4) | x_snapmove |
+| | Подтяжка с поправкой дистанции (опыт, SCHEMA 6) | x_snapofs |
 | | Чаще снимать экран у манёвра (опыт, SCHEMA 5) | x_fastscan |
 
 Не управляются, но живут на ГУ (кандидаты помечены): виджет (overlay_on, ovl_size, ovl_alpha, ovl_coord, ovl_sats — кандидаты, кроме overlay_on: нужно системное разрешение), тема (ui_theme), роль источника (src_on, критично), IP пира, отладка и опыты приборки (exp_*), служебные cfg_*. Остальные ключи относятся к боксу (подмена координат, CV и т.п.); полный список с причинами — в `CfgSchema.LOCAL`.
@@ -52,7 +53,7 @@
 |---|---|
 | tts_on | tts_channel |
 | near_on | hud_dist_ofs, near_thr_m, near_zero_hold_s, near_coef_pct, x_near1m, x_snapdn |
-| x_snapdn | x_snapmove |
+| x_snapdn | x_snapmove, x_snapofs |
 | overlay_on | ovl_size, ovl_alpha, ovl_sats, ovl_coord |
 
 Не зависят от родителя: x_icmspd, x_fastscan, speed_source, finish_hold_s.
