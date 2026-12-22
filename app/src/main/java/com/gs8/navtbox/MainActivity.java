@@ -48,6 +48,8 @@ public class MainActivity extends Activity {
     private long mSeenCmd = 0;
     // панель «ГУ» на боксе
     private ScrollView mRemote;
+    private ScrollView mGuState;      // бокс смотрит на ГУ: вкладка «Состояние» (только чтение)
+    private TextView mGuStateTxt;
     private TextView mRmLink, mRmNote;
     private final java.util.HashMap<String, View> mRmCtl = new java.util.HashMap<String, View>();
     private final java.util.HashMap<String, TextView> mRmTag = new java.util.HashMap<String, TextView>();
@@ -127,6 +129,8 @@ public class MainActivity extends Activity {
         mLater = buildLaterPage();
         mRemote = buildRemotePanel();
         mContent.addView(mRemote, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mGuState = buildGuStatePage();
+        mContent.addView(mGuState, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mContent.addView(mLater, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         for (View v : mPages) mContent.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -193,7 +197,8 @@ public class MainActivity extends Activity {
         boolean other = (mViewGu != mGu) && p != PAGE_DEBUG;   // чужой аппарат: удалённого доступа пока нет
         boolean remote = other && !mGu;   // бокс смотрит на ГУ: показываем удалённые настройки
         mLater.setVisibility(other && !remote ? View.VISIBLE : View.GONE);
-        mRemote.setVisibility(remote ? View.VISIBLE : View.GONE);
+        mRemote.setVisibility(remote && p == PAGE_SETTINGS ? View.VISIBLE : View.GONE);   // «Настройки» ГУ с бокса
+        mGuState.setVisibility(remote && p == PAGE_STATUS ? View.VISIBLE : View.GONE);    // «Состояние» ГУ с бокса
         if (remote && !mPrefs.getBoolean(RemoteCfg.K_BOX_USE, false)) { mPrefs.edit().putBoolean(RemoteCfg.K_BOX_USE, true).apply(); apply(); }
         for (int i = 0; i < 3; i++) {
             mPages[i].setVisibility(i == p && !other ? View.VISIBLE : View.GONE);
@@ -205,6 +210,42 @@ public class MainActivity extends Activity {
         }
         updateNavDebug();
         render();
+    }
+
+    /** Бокс смотрит на ГУ, вкладка «Состояние»: только чтение, по данным, которые бокс получает от ГУ. */
+    private ScrollView buildGuStatePage() {
+        LinearLayout col = ui.vbox();
+        col.setPadding(0, ui.d(8), 0, ui.d(8));
+        LinearLayout g = ui.group("Состояние ГУ (по данным, которые ГУ присылает на бокс)");
+        mGuStateTxt = ui.text("", 22, ui.tx, false);
+        g.addView(mGuStateTxt);
+        col.addView(g);
+        return scroll(col);
+    }
+
+    private static String onOff(String v) { return v == null ? "нет данных" : "1".equals(v) ? "включено" : "выключено"; }
+
+    private void renderGuState() {
+        if (mGuStateTxt == null || mGuState.getVisibility() != View.VISIBLE) return;
+        long now = SystemClock.elapsedRealtime();
+        long pktAge = BridgeService.LAST_PKT_MS == 0 ? -1 : now - BridgeService.LAST_PKT_MS;
+        boolean linked = RemoteCfg.boxLinked();
+        StringBuilder sb = new StringBuilder();
+        sb.append("Связь: ").append(linked ? "на связи" : (RemoteCfg.boxHasData() ? "не отвечает, данные из кэша" : "нет данных"));
+        if (!RemoteCfg.boxGuVersion().isEmpty()) sb.append("   версия на ГУ: ").append(RemoteCfg.boxGuVersion());
+        sb.append("\nПакеты координат от ГУ: ").append(BridgeService.SINK_RECV).append(", последний ").append(fmtAge(pktAge));
+        if (BridgeService.GU_ST_RT != 0 && now - BridgeService.GU_ST_RT < 15000) {
+            sb.append("\nСпутники ГУ (фикс/видно): ").append(BridgeService.GU_USED).append('/').append(BridgeService.GU_VIEW);
+            if (BridgeService.GU_FIX_AGE_S >= 3) sb.append(", нет фикса ").append(BridgeService.GU_FIX_AGE_S).append(" с");
+        } else sb.append("\nСпутники ГУ: нет свежих данных");
+        sb.append("\n\nНастройки ГУ сейчас (из снимка):");
+        sb.append("\n  манёвры на HUD: ").append(onOff(RemoteCfg.boxValue(BridgeService.K_HUD)));
+        sb.append("\n  голосовые подсказки: ").append(onOff(RemoteCfg.boxValue(BridgeService.K_TTS)));
+        String ss = RemoteCfg.boxValue(BridgeService.K_SPEED_SOURCE);
+        sb.append("\n  скорость: ").append(ss == null ? "нет данных" : "AUTO_CAN".equals(ss) ? "с машины (CAN)" : "GPS");
+        sb.append("\n  ближний режим: ").append(onOff(RemoteCfg.boxValue(BridgeService.K_NEAR_ON)));
+        sb.append("\n\nПодробное состояние ГУ (манёвры, голос, скорость) видно на самом ГУ. Настройки ГУ меняются на вкладке «Настройки».");
+        mGuStateTxt.setText(sb.toString());
     }
 
     /** Заглушка: состояние и настройки второго аппарата пока недоступны (ТЗ удалённого управления готово, не реализовано). */
@@ -1098,7 +1139,7 @@ public class MainActivity extends Activity {
                 if (mPills[1] != null) { mPills[1].set(pillState(1)); mPills[2].set(pillState(2)); }
             }
             renderCfgState();
-        } else renderRemote();
+        } else { renderRemote(); renderGuState(); }
         if (mNmeaStatus != null && mPage == PAGE_DEBUG) mNmeaStatus.setText(nmeaStatusLine());
         if (mPage == PAGE_STATUS) renderStatus();
         if (mPage == PAGE_SETTINGS) renderChecklist();
