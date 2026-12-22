@@ -142,11 +142,22 @@ public class Ui {
             }
             left.addView(nb);
         }
-        r.addView(left, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        if (control != null) {
+        // сегмент из трёх и больше кнопок не помещается рядом с текстом: ставим его под название на всю ширину строки
+        boolean stacked = control instanceof Segment && ((Segment) control).count() >= 3;
+        if (stacked) {
+            r.setOrientation(LinearLayout.VERTICAL);
+            r.setGravity(Gravity.LEFT);
+            r.addView(left, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0));
             LinearLayout.LayoutParams cp = lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
-            cp.leftMargin = d(16);
+            cp.topMargin = d(6);
             r.addView(control, cp);
+        } else {
+            r.addView(left, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (control != null) {
+                LinearLayout.LayoutParams cp = lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
+                cp.leftMargin = d(16);
+                r.addView(control, cp);
+            }
         }
         // разделитель сверху (кроме первой строки)
         if (parent.getChildCount() > 1) {
@@ -206,6 +217,7 @@ public class Ui {
                 TextView t = text(labels[i], 19, mut, false);
                 t.setGravity(Gravity.CENTER);
                 t.setMinHeight(d(44));
+                t.setSingleLine(true);   // подпись кнопки в одну строку: иначе при нехватке места кнопки «разъезжаются»
                 t.setPadding(d(14), 0, d(14), 0);
                 t.setOnClickListener(new OnClickListener() { public void onClick(View v) {
                     set(idx);
@@ -217,6 +229,7 @@ public class Ui {
             paint();
         }
         public void set(int i) { sel = i; paint(); }
+        public int count() { return items.length; }
         private void paint() {
             for (int i = 0; i < items.length; i++) {
                 boolean on = i == sel;
