@@ -29,7 +29,7 @@ public final class CfgSchema {
         }
     }
 
-    private static final String G_HUD = "Манёвры на HUD", G_NEAR = "Ближний режим манёвров";
+    private static final String G_HUD = "Манёвры на HUD", G_NEAR = "Ближний режим манёвров", G_EXP = "Опыты ближнего режима";
 
     public static final Def[] ALL = new Def[]{
         new Def(BridgeService.K_HUD, G_HUD, "Показывать манёвры на HUD", "Вывод на приборную панель", B, 0, 0, 0, null, null, null, "0", true),
@@ -40,6 +40,7 @@ public final class CfgSchema {
             new int[]{0, 3, 5, 7, 10, 15}, null, new String[]{"Нет", "3 с", "5 с", "7 с", "10 с", "15 с"}, "7", false),
         new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
             new String[]{"GPS", "AUTO_CAN"}, new String[]{"GPS", "С машины (CAN)"}, "GPS", false),
+        new Def(BridgeService.K_X_ICMSPD, G_HUD, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_NEAR_ON, G_NEAR, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango", B, 0, 0, 0, null, null, null, "1", false),
         new Def(BridgeService.K_DIST_OFS, G_NEAR, "Поправка дистанции", "м; к дистанции при входе в ближний режим", I, -150, 100, 10, null, null, null, "0", false),
         new Def(BridgeService.K_NEAR_THR, G_NEAR, "Включать, когда до манёвра меньше", "м, 50–350 с шагом 50", I, 50, 350, 50, null, null, null, "200", false),
@@ -47,11 +48,10 @@ public final class CfgSchema {
             new int[]{2, 3, 5, 7, 10}, null, new String[]{"2 с", "3 с", "5 с", "7 с", "10 с"}, "5", false),
         new Def(BridgeService.K_NEAR_COEF, G_NEAR, "Коэффициент пути", "%, −6: считать на 6 % меньше пройденного", I, -30, 30, 1, null, null, null, "0", false),
         new Def(BridgeService.K_X_NEAR1M, G_NEAR, "Плавный отсчёт метров до манёвра", "Вблизи манёвра дистанция на HUD уменьшается по метру, а не скачками по 10 м", B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_X_ICMSPD, G_NEAR, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки", B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_X_SNAPDN, G_NEAR, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз", B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_X_SNAPMOVE, G_NEAR, "Подтяжка к Yango и на ходу (опыт)", "Нужна и «Подтягивать»: на ходу порог 3 м, держим 0,5 с", B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_X_SNAPOFS, G_NEAR, "Подтяжка с поправкой дистанции (опыт)", "Нужна «Подтягивать»: цель = Yango плюс «Поправка дистанции»", B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_X_FASTSCAN, G_NEAR, "Чаще снимать экран у манёвра (опыт)", "≤250 м: снимок без паузы, на стоянке не реже 1 с", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_X_SNAPDN, G_EXP, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_X_SNAPMOVE, G_EXP, "Подтяжка к Yango и на ходу (опыт)", "Нужна и «Подтягивать»: на ходу порог 3 м, держим 0,5 с", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_X_SNAPOFS, G_EXP, "Подтяжка с поправкой дистанции (опыт)", "Нужна «Подтягивать»: цель = Yango плюс «Поправка дистанции»", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_X_FASTSCAN, G_EXP, "Чаще снимать экран у манёвра (опыт)", "≤250 м: снимок без паузы, на стоянке не реже 1 с", B, 0, 0, 0, null, null, null, "0", false),
     };
 
     /**
