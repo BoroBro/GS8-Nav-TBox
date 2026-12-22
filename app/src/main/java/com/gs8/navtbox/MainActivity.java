@@ -796,6 +796,8 @@ public class MainActivity extends Activity {
                     TtsAnnouncer.channel = chv[v];
                 }}));
             markDep(g, BridgeService.K_TTS_CH);
+            ui.row(g, "Озвучить пример", "Проверка голоса и канала: скажет фразу сразу, тумблер не нужен", null,
+                ui.button("Озвучить", false, new Runnable() { public void run() { toast(TtsAnnouncer.speakTest()); }}));
             final int[] hold = {0, 3, 5, 7, 10, 15};
             int hi = 3; int curH = mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7);
             for (int i = 0; i < hold.length; i++) if (hold[i] == curH) hi = i;
@@ -1571,7 +1573,7 @@ public class MainActivity extends Activity {
 
         sb.append("\n—— ОЗВУЧКА / ФИНИШ ——\n");
         sb.append("озвучка: ").append(mPrefs.getBoolean(BridgeService.K_TTS, false) ? "ВКЛ" : "выкл")
-          .append("   TTS: ").append(TtsAnnouncer.status).append('\n');
+          .append("   TTS: ").append(TtsAnnouncer.status).append(" | ").append(TtsAnnouncer.lastResult).append('\n');
         sb.append("удержание финиша: ").append(mPrefs.getInt(BridgeService.K_FINISH_HOLD_S, 7)).append(" с\n");
 
         sb.append("\n—— ДИАГ-КАНАЛ ——\n");

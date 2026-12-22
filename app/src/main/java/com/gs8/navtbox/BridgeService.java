@@ -1416,7 +1416,7 @@ public class BridgeService extends Service {
                 if (age < 4000) {
                     int d = hudDistance(BNAV_DIST, BNAV_TBT, now);
                     if (d == HUD_BLANK) {   // манёвр пройден: пустой экран до нового манёвра
-                        mHudOut.clear();
+                        mHudOut.clear(); if (mTts != null) mTts.reset();
                         mLastTbt = 0; mLastDist = -1; mLastDest = -1; mFinishLatchUntil = 0;
                     } else {
                     int dest = BNAV_DEST;
@@ -1439,7 +1439,7 @@ public class BridgeService extends Service {
                         mHudOut.showManeuver(NavParsers.TBT_DESTINATION, 0, mLastDest);
                         if (TTS_ON && mTts != null) mTts.announce(NavParsers.TBT_DESTINATION, 0);
                     } else {
-                        mHudOut.clear(); mNear = false; mDone = false; mZeroSince = 0;
+                        mHudOut.clear(); mNear = false; mDone = false; mZeroSince = 0; if (mTts != null) mTts.reset();
                         mFinishLatchUntil = 0; mLastTbt = 0; mLastDist = -1; mLastDest = -1;
                     }
                 }
