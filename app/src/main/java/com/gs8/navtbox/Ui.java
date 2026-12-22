@@ -108,6 +108,16 @@ public class Ui {
         return t;
     }
 
+    /** Фиолетовая метка «Расширенная»: настройка видна только при включённом «Показывать расширенные настройки». */
+    public TextView advChip() {
+        int c = 0xFF8E5BD6;
+        TextView t = text("РАСШИРЕННАЯ", 13, c, true);
+        t.setLetterSpacing(0.05f);
+        t.setPadding(d(10), d(2), d(10), d(2));
+        t.setBackground(shape(mix(c, card, 0.16f), 10, 0));
+        return t;
+    }
+
     /** Строка с пометкой условий (root, Vector, прошивка) под подписью; need — по одной на условие, null — без пометок. */
     public LinearLayout row(LinearLayout parent, String title, String sub, View[] needs, View control) {
         LinearLayout r = hbox();
