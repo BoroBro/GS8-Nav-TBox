@@ -1030,6 +1030,9 @@ public class MainActivity extends Activity {
             gap(leftCol);
             LinearLayout nb = ui.group("Мост NMEA (экспериментально)");
             nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
+            ui.row(nb, "Писать в x7_gps напрямую, если демона нет", "Без root: приложение само соединяется с сокетом @x7_gps (проба 2026-12-22). Если демон gpsbridge установлен, он остаётся главным, чтобы не писали двое. Выключите, чтобы слать только по UDP",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_DIRECT, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_NMEA_DIRECT, v).apply(); NmeaBridge.DIRECT = v; apply(); return true; }}));
             ui.row(nb, "Слать фикс ГУ демону gpsbridge", "Статус ниже обновляется на этой вкладке", ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_BRIDGE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_NMEA_BRIDGE, v).apply(); BridgeService.NMEA_BRIDGE = v; apply(); return true; }}));
             ui.row(nb, "Скорость в мосте", "Как есть: скорость пакета ГУ (по умолчанию). CAN: истинная скорость машины без сглаживания. Приборка: CAN по таблице приборки (включайте только если на ГУ выключено «Скорость в навигаторе как на приборке», иначе поправка удвоится). Скорость CAN идёт, только если на ГУ источник скорости «С машины (CAN)». Курс не меняется",
@@ -1205,7 +1208,7 @@ public class MainActivity extends Activity {
 
     private String nmeaStatusLine() {
         long last = NmeaBridge.lastSentRt;
-        return "Мост NMEA: " + NmeaBridge.state + " · отправлено " + NmeaBridge.sent + (NmeaBridge.spdNote.isEmpty() ? "" : " · " + NmeaBridge.spdNote)
+        return "Мост NMEA: " + NmeaBridge.state + " · путь: " + NmeaBridge.route + " · отправлено " + NmeaBridge.sent + (NmeaBridge.spdNote.isEmpty() ? "" : " · " + NmeaBridge.spdNote)
             + (last > 0 ? " · последняя " + fmtAge(SystemClock.elapsedRealtime() - last) : "")
             + "\nИсточник фиксов gps-провайдера: " + BridgeService.GPS_SRC_NOTE
             + (BridgeService.GPS_SRC_RT > 0 ? " · последний " + fmtAge(SystemClock.elapsedRealtime() - BridgeService.GPS_SRC_RT) : "");

@@ -78,6 +78,7 @@ public class BridgeService extends Service {
     /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
     public static final String K_CAN_ON_BOX = "can_on_box";
     /** Бокс, экспериментально: слать фикс ГУ по UDP 127.0.0.1:50506 демону gpsbridge (мост в x7_gps). По умолчанию выключено. */
+    public static final String K_NMEA_DIRECT = "nmea_direct";   // писать в @x7_gps напрямую, когда демона gpsbridge нет (по умолчанию вкл.)
     public static final String K_NMEA_BRIDGE = "nmea_bridge";
     public static volatile boolean NMEA_BRIDGE = false;
     /** Бокс: какая скорость идёт в NMEA моста: 0 как есть, 1 истинная CAN, 2 CAN по таблице приборки. По умолчанию 0. */
@@ -422,6 +423,7 @@ public class BridgeService extends Service {
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
         NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
+        NmeaBridge.DIRECT = mPrefs.getBoolean(K_NMEA_DIRECT, true);
         NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
         LOC_OUT = Math.max(0, Math.min(3, mPrefs.getInt(K_LOC_OUT, LOC_AS_IS)));
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
