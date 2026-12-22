@@ -509,6 +509,7 @@ public class MainActivity extends Activity {
             if (CfgSchema.parentOf(d.key) != null)
                 rowV.setPadding(rowV.getPaddingLeft() + ui.d(28), rowV.getPaddingTop(), rowV.getPaddingRight(), rowV.getPaddingBottom());
             mRmRow.put(d.key, rowV);
+            if (CfgSchema.isAdv(d.key)) markAdv(rowV);
         }
         if (g != null) { col.addView(g); mRmGap.put(lastKey, gap(col)); }
         return scroll(col);
@@ -582,9 +583,23 @@ public class MainActivity extends Activity {
         return v;
     }
     /** Последняя добавленная в группу строка видна только в расширенном режиме. */
-    private void advRow(LinearLayout g) { mAdvViews.add(g.getChildAt(g.getChildCount() - 1)); }
+    private void advRow(LinearLayout g) { View r = g.getChildAt(g.getChildCount() - 1); mAdvViews.add(r); markAdv(r); }
+    /** Метка «Расширенная» под названием строки (строка = hbox, слева vbox: название, подпись, условия). */
+    private void markAdv(View row) {
+        if (!(row instanceof LinearLayout)) return;
+        View l = ((LinearLayout) row).getChildAt(0);
+        if (!(l instanceof LinearLayout)) return;
+        LinearLayout left = (LinearLayout) l;
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = ui.d(3);
+        left.addView(ui.advChip(), Math.min(1, left.getChildCount()), p);
+    }
     /** Вся группа (с отступом после неё) видна только в расширенном режиме. */
-    private void advGroup(LinearLayout g, View gapView) { mAdvViews.add(g); if (gapView != null) mAdvViews.add(gapView); }
+    private void advGroup(LinearLayout g, View gapView) {
+        mAdvViews.add(g); if (gapView != null) mAdvViews.add(gapView);
+        View h = g.getChildAt(0);
+        if (h instanceof TextView) ((TextView) h).setText(((TextView) h).getText() + "  ·  РАСШИРЕННАЯ");
+    }
     private void applyAdv() {
         for (View v : mAdvViews) v.setVisibility(mAdv ? View.VISIBLE : View.GONE);
         if (mNav[PAGE_DEBUG] != null) mNav[PAGE_DEBUG].setVisibility(mAdv ? View.VISIBLE : View.GONE);
