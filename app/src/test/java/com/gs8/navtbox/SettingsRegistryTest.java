@@ -97,4 +97,21 @@ public class SettingsRegistryTest {
         assertTrue("подтяжка выключена: на ходу серая", !CfgSchema.enabled(BridgeService.K_X_SNAPMOVE, vals));
         assertTrue("независимая настройка всегда доступна", CfgSchema.enabled(BridgeService.K_X_ICMSPD, vals));
     }
+
+    /** Между родителем и его зависимой строкой в одной группе не должно стоять строк, не зависящих от этого родителя. */
+    @Test public void hierarchyIsContiguous() {
+        CfgSchema.Def[] all = CfgSchema.ALL;
+        for (int i = 0; i < all.length; i++) {
+            String parent = CfgSchema.parentOf(all[i].key);
+            if (parent == null) continue;
+            int pi = -1;
+            for (int k = 0; k < all.length; k++) if (all[k].key.equals(parent)) pi = k;
+            if (pi < 0 || !all[pi].group.equals(all[i].group)) continue;
+            for (int k = pi + 1; k < i; k++) {
+                String q = all[k].key; boolean under = false; int guard = 0;
+                while (q != null && guard++ < 10) { if (q.equals(parent)) { under = true; break; } q = CfgSchema.parentOf(q); }
+                assertTrue("между «" + parent + "» и «" + all[i].key + "» стоит независимая строка «" + all[k].key + "»", under);
+            }
+        }
+    }
 }
