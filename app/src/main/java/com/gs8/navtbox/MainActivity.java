@@ -792,6 +792,9 @@ public class MainActivity extends Activity {
             ui.row(g, "Подтяжка к Yango и на ходу (опыт)", "Работает вместе с «Подтягивать»: на ходу порог 3 м вместо 8 м, держится 0,5 с. Только вниз, если Yango меньше нашей расчётной", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPMOVE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_SNAPMOVE, v).apply(); BridgeService.X_SNAPMOVE = v; apply(); return true; }}));
             markDep(g, BridgeService.K_X_SNAPMOVE);
+            ui.row(g, "Подтяжка с поправкой дистанции (опыт)", "Работает вместе с «Подтягивать»: подтягиваем не до значения Yango, а до Yango плюс «Поправка дистанции» (как при входе в ближний режим)", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPOFS, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_X_SNAPOFS, v).apply(); BridgeService.X_SNAPOFS = v; apply(); return true; }}));
+            markDep(g, BridgeService.K_X_SNAPOFS);
             ui.row(g, "Чаще снимать экран у манёвра (опыт)", "Когда до манёвра ≤250 м: снимок без паузы (темп задаёт screencap), на стоянке не реже 1 с вместо 3 с. Больше нагрузка и нагрев бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_FASTSCAN, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_FASTSCAN, v).apply(); BridgeService.X_FASTSCAN = v; apply(); return true; }}));
             mGuLock.add(g);
