@@ -114,4 +114,13 @@ public class SettingsRegistryTest {
             }
         }
     }
+
+    @Test public void advancedKeysAreConsistent() throws Exception {
+        Set<String> inAll = new HashSet<>();
+        for (CfgSchema.Def d : CfgSchema.ALL) inAll.add(d.key);
+        for (String k : CfgSchema.ADV) assertTrue("расширенный ключ должен быть в ALL: " + k, inAll.contains(k));
+        for (String[] d : CfgSchema.DEPS)
+            if (inAll.contains(d[0]) && CfgSchema.isAdv(d[1]))
+                assertTrue("зависимая от расширенной тоже расширенная: " + d[0], CfgSchema.isAdv(d[0]));
+    }
 }
