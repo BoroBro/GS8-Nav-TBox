@@ -682,8 +682,8 @@ public class MainActivity extends Activity {
             int si = indexOf(sm, mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO"));
             ui.row(g, "Источник координат и скорости", "Авто сам выбирает между машиной и боксом", needMockApp(),
                 ui.segment(new String[]{"Авто", "Только ГУ", "Только бокс"}, si, new Ui.IntCb() { public void on(int v) { setSrcMode(sm[v]); }}));
-            ui.row(g, "Откуда навигатор берёт координаты", "Авто: mock-провайдер по арбитру (нужно выбрать приложение подмены в «Для разработчиков», root не нужен). Только mock: то же без моста. x7_gps: координаты ГУ идут в нативный gps-провайдер бокса через демон gpsbridge, mock не нужен, но нужны root и установленный демон; без демона навигатор остаётся без координат машины. Свой GNSS бокса: без mock и без моста, скорость CAN не подаётся. Откат: «Авто»",
-                new View[]{ ui.need("x7_gps: нужен root и демон gpsbridge", true) },
+            ui.row(g, "Откуда навигатор берёт координаты", "Авто: mock-провайдер по арбитру (нужно выбрать приложение подмены в «Для разработчиков», root не нужен). Только mock: то же без моста. x7_gps: координаты ГУ идут в нативный gps-провайдер бокса, mock не нужен; приложение пишет в x7_gps само (root не нужен), а если стоит демон gpsbridge, использует его. Свой GNSS бокса: мост молчит, mock не нужен, скорость CAN не подаётся; собственного приёмника у бокса нет, так что это только то, что даёт штатный источник GPS бокса",
+                new View[]{ ui.need("x7_gps: в настройках бокса «Источник GPS» = Original vehicle GPS", false), ui.need("Свой GNSS бокса: только при выключенном Original vehicle GPS" + oemGpsNote(), false) },
                 ui.segment(new String[]{"Авто", "Только mock", "x7_gps", "Свой GNSS бокса"}, mPrefs.getInt(BridgeService.K_LOC_OUT, 0), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putInt(BridgeService.K_LOC_OUT, v).apply(); BridgeService.LOC_OUT = v; apply(); }}));
             final String[] am = {"HU", "BEST"};
@@ -1043,13 +1043,8 @@ public class MainActivity extends Activity {
 
         if (!mGu) {
             gap(leftCol);
-            LinearLayout nb = ui.group("Мост NMEA (экспериментально)");
+            LinearLayout nb = ui.group("Мост x7_gps");
             nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
-            ui.row(nb, "Писать в x7_gps напрямую, если демона нет", "Без root: приложение само соединяется с сокетом @x7_gps (проба 2026-12-22). Если демон gpsbridge установлен, он остаётся главным, чтобы не писали двое. Выключите, чтобы слать только по UDP",
-                ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_DIRECT, true), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_NMEA_DIRECT, v).apply(); NmeaBridge.DIRECT = v; apply(); return true; }}));
-            ui.row(nb, "Слать фикс ГУ демону gpsbridge", "Статус ниже обновляется на этой вкладке", ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_BRIDGE, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_NMEA_BRIDGE, v).apply(); BridgeService.NMEA_BRIDGE = v; apply(); return true; }}));
             ui.row(nb, "Скорость в мосте", "Как есть: скорость пакета ГУ (по умолчанию). CAN: истинная скорость машины без сглаживания. Приборка: CAN по таблице приборки (включайте только если на ГУ выключено «Скорость в навигаторе как на приборке», иначе поправка удвоится). Скорость CAN идёт, только если на ГУ источник скорости «С машины (CAN)». Курс не меняется",
                 ui.segment(new String[]{"Как есть", "CAN", "Приборка"}, mPrefs.getInt(BridgeService.K_NMEA_SPD, 0), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putInt(BridgeService.K_NMEA_SPD, v).apply(); BridgeService.NMEA_SPD = v; apply(); }}));
@@ -1221,6 +1216,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** persist.origin_car.gps без root: «1» — включён Original vehicle GPS; null — прочитать не удалось. */
+    private static String sysProp(String key) {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            return (String) c.getMethod("get", String.class, String.class).invoke(null, key, "");
+        } catch (Throwable t) { return null; }
+    }
+    private String oemGpsNote() {
+        String v = sysProp("persist.origin_car.gps");
+        if (v == null || v.isEmpty()) return "";
+        return "1".equals(v) ? " (сейчас включён)" : " (сейчас выключен)";
+    }
+    /** Подпись карточки «Координаты» на боксе: реальный источник фикса, а не только mock. */
+    private String coordSrcLabel() {
+        if (BridgeService.LOC_OUT == BridgeService.LOC_X7) return "ГУ (x7_gps)";
+        if (BridgeService.LOC_OUT == BridgeService.LOC_BOX) return "GNSS бокса";
+        return "Свои, бокса";
+    }
+
     private String nmeaStatusLine() {
         long last = NmeaBridge.lastSentRt;
         return "Мост NMEA: " + NmeaBridge.state + " · путь: " + NmeaBridge.route + " · отправлено " + NmeaBridge.sent + (NmeaBridge.spdNote.isEmpty() ? "" : " · " + NmeaBridge.spdNote)
@@ -1281,7 +1295,7 @@ public class MainActivity extends Activity {
             ui.setStat(mCards[1], (fa >= 0 && fa < 5) ? Ui.OK : Ui.WARN, "Со спутников ГУ", null,
                 ownGnssLine() + "\nWatchdog: " + BridgeService.GNSS_KICKS + " перезапусков");
         } else {
-            ui.setStat(mCards[1], !sink ? Ui.OFF : car ? Ui.OK : Ui.WARN, !sink ? "—" : car ? "С машины" : "Свои, бокса", null,
+            ui.setStat(mCards[1], !sink ? Ui.OFF : car ? Ui.OK : Ui.WARN, !sink ? "—" : car ? "С машины" : coordSrcLabel(), null,
                 "спутников (фикс/видно): машина " + carSats + " · бокс " + BridgeService.OWN_USED + "/" + BridgeService.OWN_VIEW
                 + (BridgeService.CAR_ACC >= 0 ? String.format(Locale.US, " · ±%.0f м", BridgeService.CAR_ACC) : "")
                 + (BridgeService.GU_ST_RT != 0 && now - BridgeService.GU_ST_RT < 15000
