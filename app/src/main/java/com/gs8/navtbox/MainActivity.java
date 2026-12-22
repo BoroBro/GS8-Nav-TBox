@@ -75,7 +75,8 @@ public class MainActivity extends Activity {
     private TextView mChecklistSummary;
     private LinearLayout mChecklistBox;
     private TextView mHookTag;
-    private Ui.Toggle mDebugToggle;
+    private Ui.Toggle mDebugToggle, mAdvToggle;
+    private View mDbgBox;   // «Отладка» в шапке: виден только в расширенном режиме
     // Отладка
     private LinearLayout mDebugBody;
     private TextView mStatus, mDebugOffNote, mNmeaStatus;
@@ -121,6 +122,12 @@ public class MainActivity extends Activity {
         back.setBackground(ui.shape(ui.card, 28, ui.line));
         LinearLayout backBox = ui.hbox();
         backBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        // расширенные настройки и отладка: переключатели в шапке, чтобы не искать их в «Системе»
+        mAdvToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_ADV, false), new Ui.BoolCb() { public boolean on(boolean v) { return setAdv(v); }});
+        mDebugToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_DEBUG, false), new Ui.BoolCb() { public boolean on(boolean v) { return setDebug(v); }});
+        backBox.addView(hdrSwitch("Расширенные", mAdvToggle));
+        mDbgBox = hdrSwitch("Отладка", mDebugToggle);
+        backBox.addView(mDbgBox);
         backBox.addView(back);
         top.addView(backBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         main.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.d(64)));
@@ -600,7 +607,21 @@ public class MainActivity extends Activity {
         View h = g.getChildAt(0);
         if (h instanceof TextView) ((TextView) h).setText(((TextView) h).getText() + "  ·  РАСШИРЕННАЯ");
     }
+    /** Подпись + переключатель для шапки. */
+    private LinearLayout hdrSwitch(String label, View toggle) {
+        LinearLayout b = ui.hbox();
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = ui.text(label, 17, ui.mut, false);
+        t.setPadding(0, 0, ui.d(8), 0);
+        b.addView(t);
+        b.addView(toggle);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        b.setLayoutParams(p);
+        b.setPadding(0, 0, ui.d(18), 0);
+        return b;
+    }
     private void applyAdv() {
+        if (mDbgBox != null) mDbgBox.setVisibility(mAdv ? View.VISIBLE : View.GONE);
         for (View v : mAdvViews) v.setVisibility(mAdv ? View.VISIBLE : View.GONE);
         if (mNav[PAGE_DEBUG] != null) mNav[PAGE_DEBUG].setVisibility(mAdv ? View.VISIBLE : View.GONE);
         // панель «ГУ» на боксе: расширенные строки схемы и пустые группы
@@ -924,14 +945,10 @@ public class MainActivity extends Activity {
         ui.row(g, "Настройки разработчика", mGu ? "Пункты для разработчиков" : "Выбор приложения для подмены координат", mGu ? null : needMockApp(), ui.button("Открыть", false, new Runnable() { public void run() {
             try { startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
             catch (Exception e) { toast("Откройте «Для разработчиков» вручную"); } }}));
+        g.addView(ui.text("Переключатели «Расширенные» и «Отладка» теперь в верхней полосе, рядом с «Закрыть окно».", 16, ui.mut, false));
         ui.row(g, "Батарея без ограничений", "Чтобы система не усыпляла приложение", ui.button("Открыть", false, new Runnable() { public void run() {
             try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
             catch (Exception e) { toast("Настройка недоступна"); } }}));
-        mDebugToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_DEBUG, false), new Ui.BoolCb() { public boolean on(boolean v) { return setDebug(v); }});
-        ui.row(g, "Показывать расширенные настройки", "Тонкая настройка, опыты, Watchdog и режим отладки. Скрытые настройки продолжают работать. При выключении отладка выключается",
-            ui.toggle(mPrefs.getBoolean(BridgeService.K_ADV, false), new Ui.BoolCb() { public boolean on(boolean v) { return setAdv(v); }}));
-        ui.row(g, "Режим отладки", "Логи и кадры экрана. Нагружают процессор и забивают диск; на ходу недоступен", mDebugToggle);
-        advRow(g);
         right.addView(g); gap(right);
 
         applyGuLock(); applyDeps(); renderCfgState(); applyAdv();
