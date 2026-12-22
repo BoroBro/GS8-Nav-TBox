@@ -71,6 +71,8 @@ public class BridgeService extends Service {
     public static volatile boolean X_SNAPDN = false;
     public static final String K_X_SNAPMOVE = "x_snapmove";   // опыт: подтяжка к Yango и на ходу с малым порогом (3 м), вместе с x_snapdn
     public static volatile boolean X_SNAPMOVE = false;
+    public static final String K_X_SNAPOFS = "x_snapofs";   // опыт: при подтяжке сравниваем и берём Yango + «Поправка дистанции»
+    public static volatile boolean X_SNAPOFS = false;
     public static final String K_X_FASTSCAN = "x_fastscan";   // опыт: чаще снимать экран Yango у манёвра
     public static volatile boolean X_FASTSCAN = false;
     /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
@@ -422,7 +424,7 @@ public class BridgeService extends Service {
         NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
         LOC_OUT = Math.max(0, Math.min(3, mPrefs.getInt(K_LOC_OUT, LOC_AS_IS)));
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
-        X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false); X_SNAPMOVE = mPrefs.getBoolean(K_X_SNAPMOVE, false);
+        X_SNAPDN = mPrefs.getBoolean(K_X_SNAPDN, false); X_SNAPMOVE = mPrefs.getBoolean(K_X_SNAPMOVE, false); X_SNAPOFS = mPrefs.getBoolean(K_X_SNAPOFS, false);
         X_FASTSCAN = mPrefs.getBoolean(K_X_FASTSCAN, false);
         sendHookCfg(true);
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
@@ -1348,11 +1350,12 @@ public class BridgeService extends Service {
                 // x_snapmove: на ходу тот же малый порог (3 м) и держим 0,5 с; наша оценка <= Yango — не трогаем
                 float vs = nearSpeedMs();
                 boolean stopped = NearSnap.stopped(vs);
-                if (NearSnap.candidate(mNearEst, srcD, vs, X_SNAPMOVE)) {
+                int snapOfs = X_SNAPOFS ? HUD_DIST_OFS : 0;   // x_snapofs: цель = Yango + поправка дистанции
+                if (NearSnap.candidate(mNearEst, srcD, vs, X_SNAPMOVE, snapOfs)) {
                     if (mSnapSince == 0) mSnapSince = now;
                     if (now - mSnapSince >= NearSnap.holdMs(stopped, X_SNAPMOVE)) {
-                        Log.i(TAG, "near: подтяжка к Yango " + Math.round(mNearEst) + " -> " + srcD + (stopped ? " (стоим)" : " (на ходу)"));
-                        mNearEst = srcD; mSnapSince = 0;
+                        Log.i(TAG, "near: подтяжка к Yango " + Math.round(mNearEst) + " -> " + Math.round(NearSnap.target(srcD, snapOfs)) + " (Yango " + srcD + ")" + (stopped ? " (стоим)" : " (на ходу)"));
+                        mNearEst = NearSnap.target(srcD, snapOfs); mSnapSince = 0;
                     }
                 } else mSnapSince = 0;
             }
