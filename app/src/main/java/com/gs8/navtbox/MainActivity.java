@@ -1109,6 +1109,9 @@ public class MainActivity extends Activity {
             + (BridgeService.GPS_SRC_RT > 0 ? " · последний " + fmtAge(SystemClock.elapsedRealtime() - BridgeService.GPS_SRC_RT) : "");
     }
 
+    /** Дольше «свежих» 3 с, но короче этого порога, связь с ГУ показываем как «Пауза», а не «Нет». */
+    private static final long LINK_PAUSE_MS = 8000;
+
     private void renderStatus() {
         boolean src = mPrefs.getBoolean(BridgeService.K_SRC, false);
         boolean sink = mPrefs.getBoolean(BridgeService.K_SINK, false);
@@ -1144,8 +1147,10 @@ public class MainActivity extends Activity {
                 "адресат: " + (BridgeService.PEER.isEmpty() ? "поиск (broadcast)" : BridgeService.PEER));
         } else {
             boolean fresh = pktAge >= 0 && pktAge < 3000;
-            ui.setStat(mCards[0], !sink ? Ui.OFF : fresh ? Ui.OK : Ui.ERR,
-                !sink ? "Выкл" : fresh ? "Есть" : "Нет", fresh ? fmtAge(pktAge) : null,
+            // Скан Wi-Fi на ГУ (каждые ~20 с) занимает радио на ~4 с: короткая пауза — не обрыв.
+            boolean pause = !fresh && pktAge >= 0 && pktAge < LINK_PAUSE_MS;
+            ui.setStat(mCards[0], !sink ? Ui.OFF : fresh ? Ui.OK : pause ? Ui.WARN : Ui.ERR,
+                !sink ? "Выкл" : fresh ? "Есть" : pause ? "Пауза" : "Нет", (fresh || pause) ? fmtAge(pktAge) : null,
                 "пакетов от ГУ: " + BridgeService.SINK_RECV);
         }
         // 1 координаты
