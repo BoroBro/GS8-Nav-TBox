@@ -111,4 +111,25 @@ public class NmeaBridgeTest {
         assertEquals(BridgeService.SRC_OTHER, BridgeService.classifyFix(false, 400, 500));  // координаты не наши
         assertEquals(BridgeService.SRC_OTHER, BridgeService.classifyFix(false, -1, 1e9));   // мост не слал
     }
+
+    @Test public void directNmeaMatchesDaemonFormat() {
+        // 2025-12-22 12:00:00.50 UTC (1766404800500), как в gpsbridge.c build_nmea
+        String s = NmeaBridge.buildNmea(55.73392, 37.72672, 10f, 93f, 2f, 16, 1766404800500L);
+        String[] l = s.split("\r\n");
+        assertEquals(2, l.length);
+        assertTrue(l[0], l[0].startsWith("$GPGGA,120000.50,5544.03520,N,03743.60320,E,1,16,0.8,0.0,M,0.0,M,,*"));
+        assertTrue(l[1], l[1].startsWith("$GPRMC,120000.50,A,5544.03520,N,03743.60320,E,19.4,93.0,"));
+        assertTrue(l[1], l[1].contains(",221225,,,A*"));
+        for (String x : l) {   // контрольная сумма сходится
+            int star = x.indexOf('*');
+            assertEquals(x, String.format("%02X", NmeaBridge.checksum(x.substring(0, star + 1))), x.substring(star + 1));
+        }
+    }
+
+    @Test public void directNmeaHandlesSouthWestAndMinuteRollover() {
+        String s = NmeaBridge.buildNmea(-33.9999999, -70.0, 0f, -90f, 50f, 120, 1766404800000L);
+        assertTrue(s, s.contains(",3400.00000,S,07000.00000,W,"));   // 59.999999 -> 60 мин -> 34°00'
+        assertTrue(s, s.contains(",1,99,9.9,"));                      // спутники и hdop зажаты
+        assertTrue(s, s.contains(",270.0,"));                         // курс -90 -> 270
+    }
 }

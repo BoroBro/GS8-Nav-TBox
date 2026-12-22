@@ -132,6 +132,7 @@ public final class CfgSchema {
         {BridgeService.K_SCAP, "BOTH", "диагностика, только при отладке"},
         {BridgeService.K_DEBUG, "BOTH", "отладка: на ходу блокируется, удалённо не включаем"},
         {BridgeService.K_DEBUG_UNTIL, "BOTH", "таймер автоотключения отладки"},
+        {BridgeService.K_NMEA_DIRECT, "BOX", "прямая запись в @x7_gps без демона, настройка бокса, удалённо не меняем"},
         {BridgeService.K_NMEA_BRIDGE, "BOX", "экспериментальный мост NMEA на боксе (нужен root-демон), удалённо не включаем"},
         {BridgeService.K_LOC_OUT, "BOX", "источник координат для потребителей: mock или x7_gps, зависит от root-демона, удалённо не меняем"},
         {BridgeService.K_NMEA_SPD, "BOX", "какая скорость идёт в мост NMEA, зависит от root-демона, удалённо не меняем"},
