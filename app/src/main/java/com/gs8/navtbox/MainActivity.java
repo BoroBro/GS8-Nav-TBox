@@ -48,6 +48,10 @@ public class MainActivity extends Activity {
     private long mSeenCmd = 0;
     // панель «ГУ» на боксе
     private ScrollView mRemote;
+    private boolean mAdv;                                                                          // «Показывать расширенные настройки»
+    private final java.util.ArrayList<View> mAdvViews = new java.util.ArrayList<View>();          // строки и группы, видимые только в расширенном режиме
+    private final java.util.HashMap<String, LinearLayout> mRmGroupOf = new java.util.HashMap<String, LinearLayout>();  // бокс: ключ -> группа панели «ГУ»
+    private final java.util.HashMap<String, View> mRmGap = new java.util.HashMap<String, View>();
     private ScrollView mGuState;      // бокс смотрит на ГУ: вкладка «Состояние» (только чтение)
     private TextView mGuStateTxt;
     private TextView mRmLink, mRmNote;
@@ -82,6 +86,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         mPrefs = getSharedPreferences(BridgeService.PREFS, MODE_PRIVATE);
         mGu = HudOut.hasMeter(this);
+        mAdv = mPrefs.getBoolean(BridgeService.K_ADV, false);
         mViewGu = mGu;
         int restorePage = PAGE_STATUS, restoreY = 0;
         if (b != null) {   // пересоздание (смена темы, поворот, размера): остаёмся на том же разделе
@@ -129,6 +134,7 @@ public class MainActivity extends Activity {
         mLater = buildLaterPage();
         mRemote = buildRemotePanel();
         mContent.addView(mRemote, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        applyAdv();
         mGuState = buildGuStatePage();
         mContent.addView(mGuState, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mContent.addView(mLater, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -188,9 +194,9 @@ public class MainActivity extends Activity {
     }
 
     private void showPage(int p) {
-        if (p == PAGE_DEBUG && !mPrefs.getBoolean(BridgeService.K_DEBUG, false)) {
+        if (p == PAGE_DEBUG && (!mAdv || !mPrefs.getBoolean(BridgeService.K_DEBUG, false))) {
             // раздел скрыт, пока режим отладки выключен
-            toast("Режим отладки выключен: включите его в Настройках → Система");
+            toast(mAdv ? "Режим отладки выключен: включите его в Настройках → Система" : "Включите «Показывать расширенные настройки» в Настройках → Система");
             p = PAGE_SETTINGS;
         }
         mPage = p;
@@ -464,9 +470,10 @@ public class MainActivity extends Activity {
         mRmNote.setPadding(0, ui.d(4), 0, ui.d(8));
         hdr.addView(mRmLink); hdr.addView(mRmNote);
         col.addView(hdr); gap(col);
-        String grp = null; LinearLayout g = null;
+        String grp = null; LinearLayout g = null; View curGap = null; String lastKey = null;
         for (final CfgSchema.Def d : CfgSchema.ALL) {
-            if (!d.group.equals(grp)) { if (g != null) { col.addView(g); gap(col); } g = ui.group(d.group); grp = d.group; }
+            if (!d.group.equals(grp)) { if (g != null) { col.addView(g); curGap = gap(col); mRmGap.put(lastKey, curGap); } g = ui.group(d.group); grp = d.group; }
+            lastKey = d.key; mRmGroupOf.put(d.key, g);
             final TextView tag = ui.tag("—", Ui.WARN);
             mRmTag.put(d.key, tag);
             LinearLayout ctl = ui.hbox(); ctl.setGravity(Gravity.CENTER_VERTICAL);
@@ -503,7 +510,7 @@ public class MainActivity extends Activity {
                 rowV.setPadding(rowV.getPaddingLeft() + ui.d(28), rowV.getPaddingTop(), rowV.getPaddingRight(), rowV.getPaddingBottom());
             mRmRow.put(d.key, rowV);
         }
-        if (g != null) { col.addView(g); gap(col); }
+        if (g != null) { col.addView(g); mRmGap.put(lastKey, gap(col)); }
         return scroll(col);
     }
 
@@ -569,8 +576,41 @@ public class MainActivity extends Activity {
         return sv;
     }
 
-    private void gap(LinearLayout col) {
-        col.addView(new View(this), new LinearLayout.LayoutParams(1, ui.d(10)));
+    private View gap(LinearLayout col) {
+        View v = new View(this);
+        col.addView(v, new LinearLayout.LayoutParams(1, ui.d(10)));
+        return v;
+    }
+    /** Последняя добавленная в группу строка видна только в расширенном режиме. */
+    private void advRow(LinearLayout g) { mAdvViews.add(g.getChildAt(g.getChildCount() - 1)); }
+    /** Вся группа (с отступом после неё) видна только в расширенном режиме. */
+    private void advGroup(LinearLayout g, View gapView) { mAdvViews.add(g); if (gapView != null) mAdvViews.add(gapView); }
+    private void applyAdv() {
+        for (View v : mAdvViews) v.setVisibility(mAdv ? View.VISIBLE : View.GONE);
+        if (mNav[PAGE_DEBUG] != null) mNav[PAGE_DEBUG].setVisibility(mAdv ? View.VISIBLE : View.GONE);
+        // панель «ГУ» на боксе: расширенные строки схемы и пустые группы
+        java.util.HashMap<LinearLayout, Boolean> any = new java.util.HashMap<LinearLayout, Boolean>();
+        for (CfgSchema.Def d : CfgSchema.ALL) {
+            View r = mRmRow.get(d.key); LinearLayout gr = mRmGroupOf.get(d.key);
+            if (r == null || gr == null) continue;
+            boolean vis = mAdv || !CfgSchema.isAdv(d.key);
+            r.setVisibility(vis ? View.VISIBLE : View.GONE);
+            if (vis) any.put(gr, true); else if (!any.containsKey(gr)) any.put(gr, false);
+        }
+        for (java.util.Map.Entry<LinearLayout, Boolean> e : any.entrySet()) {
+            int vis = e.getValue() ? View.VISIBLE : View.GONE;
+            e.getKey().setVisibility(vis);
+            for (java.util.Map.Entry<String, LinearLayout> k : mRmGroupOf.entrySet())
+                if (k.getValue() == e.getKey() && mRmGap.get(k.getKey()) != null) mRmGap.get(k.getKey()).setVisibility(vis);
+        }
+    }
+    private boolean setAdv(boolean on) {
+        mPrefs.edit().putBoolean(BridgeService.K_ADV, on).apply();
+        mAdv = on;
+        if (!on && mPrefs.getBoolean(BridgeService.K_DEBUG, false)) { setDebug(false); if (mDebugToggle != null) mDebugToggle.set(false); }   // без расширенных отладку не выключить, поэтому гасим её сами
+        if (!on && mPage == PAGE_DEBUG) showPage(PAGE_SETTINGS);
+        applyAdv();
+        return true;
     }
 
     // Пометки условий у настроек: что нужно кроме самого переключателя
@@ -579,7 +619,7 @@ public class MainActivity extends Activity {
     private View[] needFw() { return new View[]{ ui.need("Зависит от прошивки ГУ", false) }; }
 
     private View buildSettingsPage() {
-        mGuLock.clear(); mDeps.clear();
+        mGuLock.clear(); mDeps.clear(); mAdvViews.clear();
         LinearLayout cols = ui.hbox();
         cols.setPadding(0, ui.d(8), 0, ui.d(8));
         LinearLayout left = ui.vbox(), right = ui.vbox();
@@ -627,12 +667,17 @@ public class MainActivity extends Activity {
             int si = indexOf(sm, mPrefs.getString(BridgeService.K_SRC_MODE, "AUTO"));
             ui.row(g, "Источник координат и скорости", "Авто сам выбирает между машиной и боксом", needMockApp(),
                 ui.segment(new String[]{"Авто", "Только ГУ", "Только бокс"}, si, new Ui.IntCb() { public void on(int v) { setSrcMode(sm[v]); }}));
+            ui.row(g, "Откуда навигатор берёт координаты", "Авто: mock-провайдер по арбитру (нужно выбрать приложение подмены в «Для разработчиков», root не нужен). Только mock: то же без моста. x7_gps: координаты ГУ идут в нативный gps-провайдер бокса через демон gpsbridge, mock не нужен, но нужны root и установленный демон; без демона навигатор остаётся без координат машины. Свой GNSS бокса: без mock и без моста, скорость CAN не подаётся. Откат: «Авто»",
+                new View[]{ ui.need("x7_gps: нужен root и демон gpsbridge", true) },
+                ui.segment(new String[]{"Авто", "Только mock", "x7_gps", "Свой GNSS бокса"}, mPrefs.getInt(BridgeService.K_LOC_OUT, 0), new Ui.IntCb() { public void on(int v) {
+                    mPrefs.edit().putInt(BridgeService.K_LOC_OUT, v).apply(); BridgeService.LOC_OUT = v; apply(); }}));
             final String[] am = {"HU", "BEST"};
             ui.row(g, "Если у машины и бокса разные данные", "Кому доверять в режиме «Авто»",
                 ui.segment(new String[]{"Машине", "Лучшему по спутникам"}, indexOf(am, mPrefs.getString(BridgeService.K_ARB_MODE, "HU")), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putString(BridgeService.K_ARB_MODE, am[v]).apply();
                     BridgeService.ARB_MODE = am[v]; apply();
                 }}));
+            advRow(g);
             ui.row(g, "Плавное движение по карте", "Достраивает позицию между обновлениями",
                 ui.segment(new String[]{"Выкл", "Слабо", "Средне", "Сильно"}, mPrefs.getInt(BridgeService.K_SMOOTH_LVL, 2), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putInt(BridgeService.K_SMOOTH_LVL, v).apply();
@@ -643,6 +688,7 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putBoolean(BridgeService.K_MOCK_STICKY, v).apply();
                     BridgeService.MOCK_STICKY = v; return true;
                 }}));
+            advRow(g);
             ui.row(g, "Скорость машины, если GPS ГУ пропал", "Если координаты ГУ негодны, а скорость CAN идёт, навигатор получает координаты бокса со скоростью машины, а не слабый GNSS бокса. Выключите, чтобы брать скорость бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_CAN_ON_BOX, true), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_CAN_ON_BOX, v).apply(); BridgeService.CAN_ON_BOX = v; apply(); return true; }}));
             final Ui.Stepper sc = ui.stepper(signed(mPrefs.getInt(BridgeService.K_SPD_CORR, 0)) + " км/ч", null, null);
@@ -664,6 +710,7 @@ public class MainActivity extends Activity {
                 ui.segment(new String[]{"Авто", "Yango", "Другой"}, indexOf(np, mPrefs.getString(BridgeService.K_NAV_PROFILE, "AUTO")), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putString(BridgeService.K_NAV_PROFILE, np[v]).apply();
                 }}));
+            advRow(g);
             ui.row(g, "Доступ к уведомлениям", "Нужен, чтобы читать повороты Yango",
                 ui.button("Открыть", false, new Runnable() { public void run() {
                     try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
@@ -674,11 +721,13 @@ public class MainActivity extends Activity {
                     try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                     catch (Exception e) { toast("Откройте: Настройки → Специальные возможности"); }
                 }}));
+            advRow(g);
             ui.row(g, "Манёвры по скриншоту (CV)", "Читает стрелки и цифры Yango с экрана", needRoot(),
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_SCREEN, false), new Ui.BoolCb() { public boolean on(boolean v) { return setCv(v); }}));
             mHookTag = ui.tag("", Ui.OFF);
             ui.row(g, "Статус хука скрытия подмены в Yango", "Только индикатор. Хук включается и выключается в приложении Vector (модуль «GS8 Nav TBox», область: только Yango)",
                 new View[]{ ui.need("Нужен root", true), ui.need("Magisk + Vector/LSPosed", false) }, mHookTag);
+            advRow(g);
             mHookTag.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHookHelp(); }});
             ui.row(g, "Скорость в «Стрелке»", "Если скорость в Стрелке уже идёт, ничего делать не нужно. Иначе включите «Внешний GPS» в Стрелке (Другие устройства)", new View[]{ ui.need("Root нужен один раз: добавить скрытый ключ", true) },
                 ui.button("Инструкция", false, new Runnable() { public void run() { showStrelkaHelp(); }}));
@@ -757,6 +806,7 @@ public class MainActivity extends Activity {
                 ts.value.setText(c + " м");
             }}));
             markDep(g, BridgeService.K_NEAR_THR);
+            advRow(g);
             final Ui.Stepper cs = ui.stepper(signed(mPrefs.getInt(BridgeService.K_NEAR_COEF, 0)) + " %", null, null);
             ui.row(g, "Коэффициент пути", "−6: считать на 6 % меньше пройденного (приборка завышает скорость)", stepperView(cs.view, new Runnable() { public void run() {
                 int c = Math.max(-30, mPrefs.getInt(BridgeService.K_NEAR_COEF, 0) - 1);
@@ -768,6 +818,7 @@ public class MainActivity extends Activity {
                 cs.value.setText(signed(c) + " %");
             }}));
             markDep(g, BridgeService.K_NEAR_COEF);
+            advRow(g);
             final int[] zh = {2, 3, 5, 7, 10};
             int zi = 2; int curZ = mPrefs.getInt(BridgeService.K_NEAR_ZERO_S, 5);
             for (int i = 0; i < zh.length; i++) if (zh[i] == curZ) zi = i;
@@ -777,6 +828,7 @@ public class MainActivity extends Activity {
                     BridgeService.NEAR_ZERO_S = zh[v];
                 }}));
             markDep(g, BridgeService.K_NEAR_ZERO_S);
+            advRow(g);
             ui.row(g, "Плавный отсчёт метров до манёвра", "Вблизи манёвра дистанция на HUD уменьшается по метру, а не скачками по 10 м (как в штатной «Карте»)", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_NEAR1M, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_NEAR1M, v).apply(); BridgeService.X_NEAR1M = v; apply(); return true; }}));
             markDep(g, BridgeService.K_X_NEAR1M);
@@ -798,7 +850,7 @@ public class MainActivity extends Activity {
             ui.row(g, "Чаще снимать экран у манёвра (опыт)", "Когда до манёвра ≤250 м: снимок без паузы (темп задаёт screencap), на стоянке не реже 1 с вместо 3 с. Больше нагрузка и нагрев бокса", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_FASTSCAN, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_FASTSCAN, v).apply(); BridgeService.X_FASTSCAN = v; apply(); return true; }}));
             mGuLock.add(g);
-            left.addView(g); gap(left);
+            left.addView(g); advGroup(g, gap(left));
         }
 
         // ---------- Виджет
@@ -839,7 +891,7 @@ public class MainActivity extends Activity {
         ui.row(g, "Перезапустить GNSS", "Переподписка на спутники и запрос времени/XTRA у системы. Без root, на этом устройстве",
             ui.button("Перезапустить", false, new Runnable() { public void run() {
                 toast(BridgeService.forceGnssNow() ? "GNSS перезапускается" : "Сервис не запущен"); }}));
-        right.addView(g); gap(right);
+        right.addView(g); advGroup(g, gap(right));
 
         // ---------- Система
         g = ui.group("Система");
@@ -861,10 +913,13 @@ public class MainActivity extends Activity {
             try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
             catch (Exception e) { toast("Настройка недоступна"); } }}));
         mDebugToggle = ui.toggle(mPrefs.getBoolean(BridgeService.K_DEBUG, false), new Ui.BoolCb() { public boolean on(boolean v) { return setDebug(v); }});
+        ui.row(g, "Показывать расширенные настройки", "Тонкая настройка, опыты, Watchdog и режим отладки. Скрытые настройки продолжают работать. При выключении отладка выключается",
+            ui.toggle(mPrefs.getBoolean(BridgeService.K_ADV, false), new Ui.BoolCb() { public boolean on(boolean v) { return setAdv(v); }}));
         ui.row(g, "Режим отладки", "Логи и кадры экрана. Нагружают процессор и забивают диск; на ходу недоступен", mDebugToggle);
+        advRow(g);
         right.addView(g); gap(right);
 
-        applyGuLock(); applyDeps(); renderCfgState();
+        applyGuLock(); applyDeps(); renderCfgState(); applyAdv();
         return scroll(cols);
     }
 
@@ -975,9 +1030,6 @@ public class MainActivity extends Activity {
             gap(leftCol);
             LinearLayout nb = ui.group("Мост NMEA (экспериментально)");
             nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
-            ui.row(nb, "Источник для потребителей", "Как сейчас: mock по арбитру, мост по переключателю ниже (по умолчанию). Mock: только mock-провайдер, мост молчит. x7_gps: mock и GMS-mock не подаём вообще, мост включён принудительно (нужен демон gpsbridge; приложение mock-провайдером назначать не нужно). Бокс: без mock и без моста, gps-провайдер берёт собственный GNSS бокса (скорость CAN не подаётся). Откат: выбрать «Как сейчас»",
-                ui.segment(new String[]{"Как сейчас", "Mock", "x7_gps", "Бокс"}, mPrefs.getInt(BridgeService.K_LOC_OUT, 0), new Ui.IntCb() { public void on(int v) {
-                    mPrefs.edit().putInt(BridgeService.K_LOC_OUT, v).apply(); BridgeService.LOC_OUT = v; apply(); }}));
             ui.row(nb, "Слать фикс ГУ демону gpsbridge", "Статус ниже обновляется на этой вкладке", ui.toggle(mPrefs.getBoolean(BridgeService.K_NMEA_BRIDGE, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_NMEA_BRIDGE, v).apply(); BridgeService.NMEA_BRIDGE = v; apply(); return true; }}));
             ui.row(nb, "Скорость в мосте", "Как есть: скорость пакета ГУ (по умолчанию). CAN: истинная скорость машины без сглаживания. Приборка: CAN по таблице приборки (включайте только если на ГУ выключено «Скорость в навигаторе как на приборке», иначе поправка удвоится). Скорость CAN идёт, только если на ГУ источник скорости «С машины (CAN)». Курс не меняется",

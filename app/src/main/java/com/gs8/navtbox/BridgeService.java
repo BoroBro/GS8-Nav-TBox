@@ -83,6 +83,7 @@ public class BridgeService extends Service {
     /** Бокс: какая скорость идёт в NMEA моста: 0 как есть, 1 истинная CAN, 2 CAN по таблице приборки. По умолчанию 0. */
     public static final String K_NMEA_SPD = "nmea_spd";
     /** Бокс: куда отдавать координаты/скорость ГУ потребителям. 0 как раньше (mock по арбитру + мост по nmea_bridge), 1 только mock (мост молчит), 2 только x7_gps (mock и GMS-mock не подаём, мост включён). */
+    public static final String K_ADV = "adv_on";   // «Показывать расширенные настройки»: прячет тонкие настройки, опыты, Watchdog и отладку; у каждого устройства своё
     public static final String K_LOC_OUT = "loc_out";
     public static final int LOC_AS_IS = 0, LOC_MOCK = 1, LOC_X7 = 2, LOC_BOX = 3;   // 3: нативный провайдер, мост молчит, HAL берёт свой GNSS бокса (без mock)
     public static volatile int LOC_OUT = LOC_AS_IS;

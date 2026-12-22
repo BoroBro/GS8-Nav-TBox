@@ -75,6 +75,16 @@ public final class CfgSchema {
         {BridgeService.K_OVL_COORD, BridgeService.K_OVERLAY},
     };
 
+    /** Настройки схемы (ALL), которые прячутся, пока выключено «Показывать расширенные настройки». Зависимая от расширенной тоже расширенная. */
+    public static final String[] ADV = {
+        BridgeService.K_NEAR_THR, BridgeService.K_NEAR_ZERO_S, BridgeService.K_NEAR_COEF,
+        BridgeService.K_X_SNAPDN, BridgeService.K_X_SNAPMOVE, BridgeService.K_X_SNAPOFS, BridgeService.K_X_FASTSCAN,
+    };
+    public static boolean isAdv(String key) {
+        for (String k : ADV) if (k.equals(key)) return true;
+        return false;
+    }
+
     /** Значение булевой настройки по ключу; null — неизвестно (нет данных). */
     public interface BoolVals { Boolean on(String key); }
 
@@ -135,6 +145,7 @@ public final class CfgSchema {
         {BridgeService.K_OVL_COORD, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
         {BridgeService.K_OVL_SATS, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
         {BridgeService.K_THEME, "BOTH", "тема интерфейса, у каждого устройства своя"},
+        {BridgeService.K_ADV, "BOTH", "показывать расширенные настройки: вид экрана, у каждого устройства свой"},
         // служебное самого канала CFG1
         {RemoteCfg.K_REMOTE_ON, "GU", "сам переключатель «Управлять с бокса»"},
         {RemoteCfg.K_BOX_USE, "BOX", "служебное канала CFG1"},
