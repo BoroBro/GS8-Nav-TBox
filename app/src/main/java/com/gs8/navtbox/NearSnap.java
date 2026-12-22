@@ -29,7 +29,23 @@ public final class NearSnap {
      * Если наша оценка меньше либо равна Yango — никогда (счётчик вверх не растёт).
      */
     public static boolean candidate(float est, int srcD, float speedMs, boolean moveFull) {
+        return candidate(est, srcD, speedMs, moveFull, 0);
+    }
+
+    /** То же, но сравниваем с Yango плюс «Поправка дистанции» ofs (x_snapofs). ofs=0 — как раньше. */
+    public static boolean candidate(float est, int srcD, float speedMs, boolean moveFull, int ofs) {
         if (srcD < 5) return false;
-        return est - srcD >= gapNeeded(stopped(speedMs), moveFull);
+        return est - target(srcD, ofs) >= gapNeeded(stopped(speedMs), moveFull);
+    }
+
+    /**
+     * Значение, до которого подтягиваем: Yango + поправка, как при входе в ближний режим
+     * (поправка не должна обнулять близкий манёвр: если вышло < 10 м, берём min(Yango, 10)).
+     */
+    public static float target(int srcD, int ofs) {
+        if (ofs == 0) return srcD;
+        float t = srcD + ofs;
+        if (t < 10f) t = Math.min(srcD, 10f);
+        return Math.max(0f, t);
     }
 }
