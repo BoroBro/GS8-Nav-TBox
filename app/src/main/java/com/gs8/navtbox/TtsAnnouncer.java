@@ -37,8 +37,14 @@ public class TtsAnnouncer {
     private AudioFocusRequest focusReq;
     private TextToSpeech tts;
     private volatile boolean ready = false;
-    private String lastKey = "";
-    private long   lastSpokeMs = 0;
+    private int    curTbt = 0, pendTbt = 0, lastBucket = 99, lastDist = -1;
+    private long   pendSince = 0, lastSpokeMs = 0;
+    /** Последний результат озвучки для экрана статуса (чтобы было видно, дошло ли дело до динамика). */
+    public static volatile String lastResult = "ещё не озвучивали";
+    private static volatile TtsAnnouncer instance;
+    private volatile long lastSpeakAt = 0;
+    private volatile boolean started = false;
+    private static final long TBT_STABLE_MS = 1500, MIN_GAP_MS = 5000;
     private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
     /** Страховка: если движок не прислал onDone/onError, фокус всё равно отпускаем. */
     private final Runnable focusTimeout = new Runnable() { @Override public void run() { Dbg.log(TAG, "focus timeout"); abandonFocus(); } };
@@ -46,7 +52,7 @@ public class TtsAnnouncer {
 
     public void init(final Context ctx) {
         if (tts != null) return;
-        appCtx = ctx.getApplicationContext(); initChannel = channel;
+        appCtx = ctx.getApplicationContext(); initChannel = channel; instance = this;
         try { am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignore) {}
         try {
             tts = new TextToSpeech(ctx.getApplicationContext(), new TextToSpeech.OnInitListener() {
@@ -59,6 +65,7 @@ public class TtsAnnouncer {
                     available = true;
                     int r = TextToSpeech.LANG_NOT_SUPPORTED;
                     try { r = tts.setLanguage(new Locale("ru", "RU")); } catch (Throwable ignore) {}
+                    Dbg.log(TAG, "setLanguage(ru) -> " + r + " engine=" + tts.getDefaultEngine());
                     ruOk = (r == TextToSpeech.LANG_AVAILABLE || r == TextToSpeech.LANG_COUNTRY_AVAILABLE
                             || r == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE);
                     int engines = 0;
@@ -67,9 +74,10 @@ public class TtsAnnouncer {
                     status = "движков " + engines + ", рус голос: " + (ruOk ? "да" : "нет");
                     try {
                         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                            @Override public void onStart(String id) { Dbg.log(TAG, "onStart " + id); }
-                            @Override public void onDone(String id) { Dbg.log(TAG, "onDone " + id); abandonFocus(); }
-                            @Override public void onError(String id) { Dbg.log(TAG, "onError " + id); abandonFocus(); }
+                            @Override public void onStart(String id) { started = true; lastResult = "играет (onStart)"; Dbg.log(TAG, "onStart " + id); }
+                            @Override public void onDone(String id) { lastResult = "озвучено (onDone)"; Dbg.log(TAG, "onDone " + id); abandonFocus(); }
+                            @Override public void onError(String id) { lastResult = "ошибка движка"; Dbg.log(TAG, "onError " + id); abandonFocus(); }
+                            @Override public void onError(String id, int code) { lastResult = "ошибка движка, код " + code; Dbg.log(TAG, "onError " + id + " code=" + code); abandonFocus(); }
                             @Override public void onStop(String id, boolean interrupted) { Dbg.log(TAG, "onStop " + id); abandonFocus(); }
                         });
                     } catch (Throwable ignore) {}
@@ -92,10 +100,20 @@ public class TtsAnnouncer {
         String phrase = NavParsers.tbtToPhraseRu(tbt);
         if (phrase.isEmpty() && tbt != NavParsers.TBT_DESTINATION) return;
 
-        String key = tbt + "@" + distBucket(distMeters);
         long now = System.currentTimeMillis();
-        if (key.equals(lastKey)) return;  // один раз на (тип манёвра, зона дистанции), без повторов
-        lastKey = key; lastSpokeMs = now;
+        int bucket = distBucket(distMeters);
+        // смена типа манёвра считается новым манёвром, только если держится дольше TBT_STABLE_MS (CV/уведомление мигают стрелкой)
+        if (tbt != curTbt) {
+            if (pendTbt != tbt) { pendTbt = tbt; pendSince = now; return; }
+            if (now - pendSince < TBT_STABLE_MS) return;
+            curTbt = tbt; lastBucket = 99; lastDist = -1;
+        }
+        // рост дистанции заметно больше прежней: следующий манёвр того же типа
+        if (distMeters >= 0 && lastDist >= 0 && distMeters > lastDist + 60) lastBucket = 99;
+        if (distMeters >= 0) lastDist = distMeters;
+        if (bucket >= lastBucket) return;              // говорим только когда стало ближе, чем в прошлый раз
+        if (now - lastSpokeMs < MIN_GAP_MS) return;    // не чаще одной фразы в 5 с
+        lastBucket = bucket; lastSpokeMs = now;
 
         String say;
         if (tbt == NavParsers.TBT_DESTINATION) {
@@ -115,10 +133,40 @@ public class TtsAnnouncer {
                 tts.setAudioAttributes(aa);
             }
             requestFocus(aa);   // фокус берём только на время фразы
+            started = false; lastSpeakAt = now; lastResult = "отправлено движку: " + say;
             int r = tts.speak(say, TextToSpeech.QUEUE_FLUSH, params, "nav-" + now);
+            h.postDelayed(new Runnable() { public void run() {
+                if (!started && System.currentTimeMillis() - lastSpeakAt >= 3000 && lastResult.startsWith("отправлено")) {
+                    lastResult = "движок не начал играть за 3 с (нет голоса/данных?)"; Dbg.log(TAG, lastResult);
+                } } }, 3200);
+            Dbg.log(TAG, "volume_gis_speaker=" + android.provider.Settings.System.getString(appCtx.getContentResolver(), "volume_gis_speaker"));
             Dbg.log(TAG, "speak '" + say + "' ch=" + channel + " ru=" + ruOk + " -> " + (r == TextToSpeech.SUCCESS ? "OK" : "ERR " + r));
             if (r != TextToSpeech.SUCCESS) abandonFocus();
         } catch (Throwable t) { Log.w(TAG, "speak", t); Dbg.log(TAG, "speak exc " + t); abandonFocus(); }
+    }
+
+    /** Сбросить память о манёвре (HUD погашен): следующий манёвр озвучится заново. */
+    public void reset() { curTbt = 0; pendTbt = 0; lastBucket = 99; lastDist = -1; }
+
+    /** Кнопка «Озвучить пример»: говорит сразу, независимо от тумблера и манёвров. Возвращает текст для тоста. */
+    public static String speakTest() {
+        final TtsAnnouncer t = instance;
+        if (t == null || !t.ready || t.tts == null) return "Движок озвучки не готов: " + status;
+        try {
+            Bundle params = null;
+            AudioAttributes aa = attrs();
+            if ("GIS11".equals(channel)) { params = new Bundle(); params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11); }
+            else t.tts.setAudioAttributes(aa);
+            t.requestFocus(aa);
+            t.started = false; t.lastSpeakAt = System.currentTimeMillis(); lastResult = "тест: отправлено движку";
+            int r = t.tts.speak("Через двести метров поверните направо", TextToSpeech.QUEUE_FLUSH, params, "test-" + t.lastSpeakAt);
+            Dbg.log(TAG, "TEST speak ch=" + channel + " ru=" + ruOk + " -> " + r);
+            if (r != TextToSpeech.SUCCESS) { t.abandonFocus(); return "Движок отказал, код " + r; }
+            t.h.postDelayed(new Runnable() { public void run() {
+                if (!t.started && lastResult.startsWith("тест")) lastResult = "тест: движок не начал играть за 3 с";
+            } }, 3200);
+            return "Озвучка запущена (канал " + channel + ")";
+        } catch (Throwable e) { Dbg.log(TAG, "TEST exc " + e); return "Ошибка: " + e; }
     }
 
     private static AudioAttributes attrs() {
@@ -159,7 +207,7 @@ public class TtsAnnouncer {
     }
 
     public void shutdown() {
-        ready = false; lastKey = "";
+        ready = false; curTbt = 0; pendTbt = 0; lastBucket = 99; lastDist = -1;
         abandonFocus();
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignore) {} tts = null; }
     }
