@@ -683,6 +683,8 @@ public class MainActivity extends Activity {
                     if (v == 1 && !CanBridge.hasCanService(MainActivity.this)) { toast("Это не ГУ: CAN-скорость тут недоступна"); return; }
                     mPrefs.edit().putString(BridgeService.K_SPEED_SOURCE, v == 1 ? "AUTO_CAN" : "GPS").apply(); apply();
                 }}));
+            ui.row(g, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки, а не заниженную реальную. Путь до манёвра считается по реальной скорости", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
             mGuLock.add(g);
             left.addView(g); gap(left);
 
@@ -737,8 +739,12 @@ public class MainActivity extends Activity {
             ui.row(g, "Плавный отсчёт метров до манёвра", "Вблизи манёвра дистанция на HUD уменьшается по метру, а не скачками по 10 м (как в штатной «Карте»)", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_NEAR1M, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_NEAR1M, v).apply(); BridgeService.X_NEAR1M = v; apply(); return true; }}));
             markDep(g, BridgeService.K_X_NEAR1M);
-            ui.row(g, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки, а не заниженную реальную. Путь до манёвра считается по реальной скорости", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
-                    mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
+            mGuLock.add(g);
+            left.addView(g); gap(left);
+
+            // ---------- Опыты ближнего режима (выкл. по умолчанию)
+            g = ui.group("Опыты ближнего режима");
+            g.addView(ui.text("Выключены по умолчанию. Подтяжка работает только при «Считать дистанцию до манёвра самим».", 16, ui.warn, false));
             ui.row(g, "Подтягивать дистанцию к Yango (опыт)", "Если Yango показывает меньше нашей оценки, приравниваем вниз (стоим: разница от 3 м, едем: от 8 м, держится 0,7 с). Вверх не растёт", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_SNAPDN, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_SNAPDN, v).apply(); BridgeService.X_SNAPDN = v; apply(); applyDeps(); return true; }}));
             markDep(g, BridgeService.K_X_SNAPDN);
