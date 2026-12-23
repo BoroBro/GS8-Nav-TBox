@@ -136,13 +136,55 @@ public class NavNotificationListener extends NotificationListenerService {
             if (!s.isEmpty() && !raw.viewTexts.containsKey(id)) raw.viewTexts.put(id, s);
         } else if (v instanceof ImageView) {
             Drawable d = ((ImageView) v).getDrawable();
-            if (d != null && !raw.viewIcons.containsKey(id))
-                raw.viewIcons.put(id, d.getIntrinsicWidth() + "x" + d.getIntrinsicHeight());
+            if (d != null && !raw.viewIcons.containsKey(id)) {
+                String info = d.getIntrinsicWidth() + "x" + d.getIntrinsicHeight();
+                if (BridgeService.DEBUG_ON && id.startsWith("lane")) info += " " + dumpLane(id, d);
+                raw.viewIcons.put(id, info);
+            }
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) walk(g.getChildAt(i), raw);
         }
+    }
+
+    private final java.util.HashMap<String, Integer> laneHash = new java.util.HashMap<>();
+    private int laneSeq = 0;
+
+    /** Отладка: класс Drawable, число непрозрачных пикселей; PNG сохраняется, когда картинка полосы изменилась. */
+    private String dumpLane(String id, Drawable d) {
+        try {
+            int w = Math.max(1, d.getIntrinsicWidth()), h = Math.max(1, d.getIntrinsicHeight());
+            android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas cv = new android.graphics.Canvas(bm);
+            d.setBounds(0, 0, w, h);
+            d.draw(cv);
+            int[] px = new int[w * h];
+            bm.getPixels(px, 0, w, 0, 0, w, h);
+            int opaque = 0;
+            for (int p : px) if ((p >>> 24) > 16) opaque++;
+            int hash = java.util.Arrays.hashCode(px);
+            String res = d.getClass().getSimpleName() + " opaque=" + opaque + "/" + (w * h) + " h=" + Integer.toHexString(hash);
+            Integer prev = laneHash.get(id);
+            if (opaque > 0 && (prev == null || prev != hash)) {
+                laneHash.put(id, hash);
+                File dir = new File(getExternalFilesDir(null), "lanes");
+                dir.mkdirs();
+                File[] old = dir.listFiles();
+                if (old != null && old.length > 300) {
+                    java.util.Arrays.sort(old);
+                    for (int i = 0; i < old.length - 300; i++) old[i].delete();
+                }
+                File f = new File(dir, String.format(Locale.US, "lane-%s-%05d-%s.png",
+                        new SimpleDateFormat("HHmmss", Locale.US).format(new Date()), laneSeq++, id));
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+                bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fo);
+                fo.close();
+                res += " png=" + f.getName();
+            }
+            bm.recycle();
+            return res;
+        } catch (Throwable t) { return "dump-err:" + t; }
     }
 
     private String idName(View v) {
