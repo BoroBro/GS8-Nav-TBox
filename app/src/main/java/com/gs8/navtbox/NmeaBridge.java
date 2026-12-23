@@ -1,14 +1,21 @@
 package com.gs8.navtbox;
 
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * Мост «GPS ГУ → x7_gps» на боксе. Раз в секунду собирает NMEA (GGA+RMC) из свежего фикса ГУ и пишет
- * его прямо в абстрактный сокет @x7_gps (sdgps HAL) через NmeaDirect. Root и отдельный демон не нужны.
- * (До 3.41 был ещё путь через root-демон gpsbridge по UDP 127.0.0.1:50506, убран.)
+ * Экспериментальный мост «GPS ГУ → x7_gps» на боксе (только отправитель, v3.23).
+ * NavTBox шлёт раз в секунду UDP-строку на 127.0.0.1:50506:
+ *   lat,lon,speed_ms,bearing_deg,acc_m,sats,utc_ms
+ * Два пути: (1) без root, по умолчанию: приложение само пишет NMEA в @x7_gps (NmeaDirect); (2) если на боксе стоит необязательный root-демон gpsbridge
+ * (держит UDP 50506), фикс уходит ему, он главный и пишет ровным 1 Гц. Автоопределение по занятому порту. Приложение root не использует.
  * Схема: docs/nmea-bridge.md.
  */
 public final class NmeaBridge {
+    public static final int PORT = 50506;
     public static final long STALE_MS = 3000;
     public static final float MAX_ACC_M = 25f;
     public static final int MIN_SATS = 4;
@@ -25,6 +32,9 @@ public final class NmeaBridge {
     public static volatile String state = "выключен";
     public static volatile double lastLat = 0, lastLon = 0;   // что ушло последним (для диагностики источника gps-провайдера)
     public static volatile String spdNote = "";      // какая скорость ушла последней (для статуса)
+
+    private DatagramSocket mSock;
+    private InetAddress mAddr;
 
     /**
      * Скорость (м/с) для датаграммы. canMs, canAgeMs: последняя скорость, которую ГУ пометил как CAN (-1: не было).
@@ -52,7 +62,12 @@ public final class NmeaBridge {
         return null;
     }
 
-    /** Пара GGA+RMC (формат как у прежнего демона gpsbridge). */
+    /** Строка датаграммы (без перевода строки). Десятичная точка всегда «.». */
+    public static String format(double lat, double lon, float speedMs, float bearing, float accM, int sats, long utcMs) {
+        return String.format(Locale.US, "%.6f,%.6f,%.2f,%.1f,%.1f,%d,%d", lat, lon, Math.max(0f, speedMs), bearing, accM, sats, utcMs);
+    }
+
+    /** Пара GGA+RMC по тому же правилу, что в демоне gpsbridge.c (build_nmea). */
     public static String buildNmea(double lat, double lon, float speedMs, float bearing, float accM, int sats, long utcMs) {
         java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), Locale.US);
         c.setTimeInMillis(utcMs);
@@ -76,7 +91,23 @@ public final class NmeaBridge {
         return String.format(Locale.US, lat ? "%02d%08.5f" : "%03d%08.5f", deg, min);
     }
 
+    /** Есть ли на этом устройстве демон gpsbridge: он держит UDP 127.0.0.1:50506. Если порт свободен, демона нет. Проверка раз в 5 с. */
+    private boolean daemonPresent(long nowRt) {
+        if (nowRt - mDaemonChkRt < 5000 && mDaemonChkRt != 0) return mDaemon;
+        mDaemonChkRt = nowRt;
+        try {
+            java.net.DatagramSocket probe = new java.net.DatagramSocket(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
+            probe.close();
+            mDaemon = false;
+        } catch (java.net.BindException e) { mDaemon = true; }
+        catch (Exception e) { mDaemon = true; }
+        return mDaemon;
+    }
+    private long mDaemonChkRt = 0;
+    private boolean mDaemon = false;
     private NmeaDirect mDirect;
+    /** Писать в x7_gps напрямую, когда демона нет (настройка nmea_direct, по умолчанию вкл.). Статус: NmeaBridge.route. */
+    public static volatile boolean DIRECT = true;
     public static volatile String route = "—";
 
     /** Вызывать раз в секунду. Возвращает true, если датаграмма отправлена. */
@@ -85,15 +116,31 @@ public final class NmeaBridge {
         if (!enabled) { state = "выключен"; route = "—"; close(); return false; }
         String why = reject(ageMs, accM, sats);
         if (why != null) { state = why; return false; }
-        if (mDirect == null) mDirect = new NmeaDirect();
-        mDirect.write(buildNmea(lat, lon, speedMs, bearing, accM, sats, nowUtcMs - ageMs), nowRt);
-        sent++; lastSentRt = nowRt; lastLat = lat; lastLon = lon;
-        route = "напрямую в @x7_gps: " + NmeaDirect.state;
-        state = "шлём фикс ГУ в @x7_gps";
-        return true;
+        if (DIRECT && !daemonPresent(nowRt)) {
+            // демона нет: пишем в @x7_gps сами, без root
+            if (mDirect == null) mDirect = new NmeaDirect();
+            mDirect.write(buildNmea(lat, lon, speedMs, bearing, accM, sats, nowUtcMs - ageMs), nowRt);
+            sent++; lastSentRt = nowRt; lastLat = lat; lastLon = lon;
+            route = "напрямую в @x7_gps, без root (демона нет): " + NmeaDirect.state;
+            state = "шлём фикс ГУ напрямую в @x7_gps";
+            return true;
+        }
+        route = mDaemon ? "через root-демон gpsbridge (UDP, он главный)" : "через UDP (прямая запись выключена)";
+        try {
+            if (mSock == null) { mSock = new DatagramSocket(); mAddr = InetAddress.getByName("127.0.0.1"); }
+            byte[] b = format(lat, lon, speedMs, bearing, accM, sats, nowUtcMs - ageMs).getBytes(StandardCharsets.US_ASCII);
+            mSock.send(new DatagramPacket(b, b.length, mAddr, PORT));
+            sent++; lastSentRt = nowRt; lastLat = lat; lastLon = lon; state = "шлём фикс ГУ на 127.0.0.1:" + PORT;
+            return true;
+        } catch (Exception e) {
+            state = "ошибка отправки: " + e.getClass().getSimpleName();
+            close();
+            return false;
+        }
     }
 
     public void close() {
+        if (mSock != null) { try { mSock.close(); } catch (Exception ignore) {} mSock = null; }
         if (mDirect != null) { mDirect.shutdown(); mDirect = null; }
     }
 }

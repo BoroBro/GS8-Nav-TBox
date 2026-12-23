@@ -77,15 +77,19 @@ public class BridgeService extends Service {
     public static volatile boolean X_FASTSCAN = false;
     /** Бокс: при откате на координаты бокса скорость остаётся с машины (CAN), mock держим (по умолчанию включено). */
     public static final String K_CAN_ON_BOX = "can_on_box";
+    /** Бокс, экспериментально: слать фикс ГУ по UDP 127.0.0.1:50506 демону gpsbridge (мост в x7_gps). По умолчанию выключено. */
+    public static final String K_NMEA_DIRECT = "nmea_direct";   // писать в @x7_gps напрямую, когда демона gpsbridge нет (по умолчанию вкл.)
+    public static final String K_NMEA_BRIDGE = "nmea_bridge";
+    public static volatile boolean NMEA_BRIDGE = false;
     /** Бокс: какая скорость идёт в NMEA моста: 0 как есть, 1 истинная CAN, 2 CAN по таблице приборки. По умолчанию 0. */
     public static final String K_NMEA_SPD = "nmea_spd";
-    /** Бокс: куда отдавать координаты/скорость ГУ потребителям. 0 как раньше (mock по арбитру), 1 только mock (мост молчит), 2 только x7_gps (mock и GMS-mock не подаём, мост включён). */
+    /** Бокс: куда отдавать координаты/скорость ГУ потребителям. 0 как раньше (mock по арбитру + мост по nmea_bridge), 1 только mock (мост молчит), 2 только x7_gps (mock и GMS-mock не подаём, мост включён). */
     public static final String K_ADV = "adv_on";   // «Показывать расширенные настройки»: прячет тонкие настройки, опыты, Watchdog и отладку; у каждого устройства своё
     public static final String K_LOC_OUT = "loc_out";
     public static final int LOC_AS_IS = 0, LOC_MOCK = 1, LOC_X7 = 2, LOC_BOX = 3;   // 3: нативный провайдер, мост молчит, HAL берёт свой GNSS бокса (без mock)
     public static volatile int LOC_OUT = LOC_AS_IS;
     /** Включён ли мост NMEA с учётом режима источника. */
-    static boolean bridgeWanted(int locOut) { return locOut == LOC_X7; }
+    static boolean bridgeWanted(int locOut, boolean nmeaBridge) { return locOut == LOC_X7 || (locOut == LOC_AS_IS && nmeaBridge); }
     /** Разрешено ли подавать mock (платформенный и GMS) в этом режиме. */
     static boolean mockAllowed(int locOut) { return locOut != LOC_X7 && locOut != LOC_BOX; }
 
@@ -418,6 +422,8 @@ public class BridgeService extends Service {
         SRC_MODE    = mPrefs.getString(K_SRC_MODE, "AUTO");
         MOCK_STICKY = mPrefs.getBoolean(K_MOCK_STICKY, false);
         CAN_ON_BOX = mPrefs.getBoolean(K_CAN_ON_BOX, true);
+        NMEA_BRIDGE = mPrefs.getBoolean(K_NMEA_BRIDGE, false);
+        NmeaBridge.DIRECT = mPrefs.getBoolean(K_NMEA_DIRECT, true);
         NMEA_SPD = Math.max(0, Math.min(2, mPrefs.getInt(K_NMEA_SPD, 0)));
         LOC_OUT = Math.max(0, Math.min(3, mPrefs.getInt(K_LOC_OUT, LOC_AS_IS)));
         X_NEAR1M = mPrefs.getBoolean(K_X_NEAR1M, false); X_ICMSPD = mPrefs.getBoolean(K_X_ICMSPD, false);
@@ -902,12 +908,12 @@ public class BridgeService extends Service {
         Location l = mCarLoc;
         long now = SystemClock.elapsedRealtime();
         long age = (LAST_PKT_MS == 0 || l == null) ? -1 : now - LAST_PKT_MS;
-        if (l == null) { mNmea.tick(bridgeWanted(LOC_OUT), 0, 0, 0, 0, 0, 0, -1, now, System.currentTimeMillis()); return; }
+        if (l == null) { mNmea.tick(bridgeWanted(LOC_OUT, NMEA_BRIDGE), 0, 0, 0, 0, 0, 0, -1, now, System.currentTimeMillis()); return; }
         long canAge = mCanSpdRtMs > 0 ? now - mCanSpdRtMs : -1;
         float spd = NmeaBridge.pickSpeed(NMEA_SPD, CAR_SPD, mCanSpdMs, canAge);
         NmeaBridge.spdNote = (spd == CAR_SPD ? "скорость пакета ГУ " : (NMEA_SPD == NmeaBridge.SPD_CLUSTER ? "CAN по приборке " : "CAN "))
                 + String.format(Locale.US, "%.1f км/ч", spd * 3.6f);
-        mNmea.tick(bridgeWanted(LOC_OUT), l.getLatitude(), l.getLongitude(), spd, l.getBearing(), CAR_ACC, CAR_SATS,
+        mNmea.tick(bridgeWanted(LOC_OUT, NMEA_BRIDGE), l.getLatitude(), l.getLongitude(), spd, l.getBearing(), CAR_ACC, CAR_SATS,
                 age, now, System.currentTimeMillis());
     }
 

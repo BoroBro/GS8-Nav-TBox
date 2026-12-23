@@ -9,9 +9,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Прямая запись фикса ГУ в абстрактный сокет @x7_gps (sdgps HAL) без root и без демона (3.35; единственный путь с 3.41).
+ * Прямая запись фикса ГУ в абстрактный сокет @x7_gps (sdgps HAL) без демона и без root (3.35).
  * Проба 2026-12-22: подключение к @x7_gps удаётся и под uid 2000, и под app-uid с контекстом untrusted_app (SELinux на боксе Permissive).
- * Пишем из отдельного потока, чтобы не блокировать цикл службы. Формат NMEA: NmeaBridge.buildNmea.
+ * Пишем из отдельного потока, чтобы не блокировать цикл службы. Формат NMEA такой же, как у демона (NmeaBridge.buildNmea).
  */
 final class NmeaDirect {
     static final String SOCKET = "x7_gps";
