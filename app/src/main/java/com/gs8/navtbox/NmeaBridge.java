@@ -67,6 +67,15 @@ public final class NmeaBridge {
         return String.format(Locale.US, "%.6f,%.6f,%.2f,%.1f,%.1f,%d,%d", lat, lon, Math.max(0f, speedMs), bearing, accM, sats, utcMs);
     }
 
+    /** Позиция через dtSec секунд движения с постоянной скоростью вдоль курса (плоская модель, для dt до нескольких секунд). */
+    public static double[] extrapolate(double lat, double lon, float speedMs, float bearing, double dtSec) {
+        if (!(speedMs > 0.5f) || !(dtSec > 0)) return new double[]{lat, lon};
+        double d = speedMs * Math.min(dtSec, 3.0), br = Math.toRadians(bearing);
+        double dLat = d * Math.cos(br) / 111320.0;
+        double dLon = d * Math.sin(br) / (111320.0 * Math.max(0.01, Math.cos(Math.toRadians(lat))));
+        return new double[]{lat + dLat, lon + dLon};
+    }
+
     /** Пара GGA+RMC по тому же правилу, что в демоне gpsbridge.c (build_nmea). */
     public static String buildNmea(double lat, double lon, float speedMs, float bearing, float accM, int sats, long utcMs) {
         java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), Locale.US);
@@ -119,7 +128,7 @@ public final class NmeaBridge {
         if (DIRECT && !daemonPresent(nowRt)) {
             // демона нет: пишем в @x7_gps сами, без root
             if (mDirect == null) mDirect = new NmeaDirect();
-            mDirect.write(buildNmea(lat, lon, speedMs, bearing, accM, sats, nowUtcMs - ageMs), nowRt);
+            mDirect.update(lat, lon, speedMs, bearing, accM, sats, nowRt, ageMs, nowUtcMs);
             sent++; lastSentRt = nowRt; lastLat = lat; lastLon = lon;
             route = "напрямую в @x7_gps, без root (демона нет): " + NmeaDirect.state;
             state = "шлём фикс ГУ напрямую в @x7_gps";

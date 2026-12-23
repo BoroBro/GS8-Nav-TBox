@@ -132,4 +132,15 @@ public class NmeaBridgeTest {
         assertTrue(s, s.contains(",1,99,9.9,"));                      // спутники и hdop зажаты
         assertTrue(s, s.contains(",270.0,"));                         // курс -90 -> 270
     }
+
+    @Test public void extrapolateMovesAlongBearing() {
+        double[] n = NmeaBridge.extrapolate(55.0, 37.0, 10f, 0f, 1.0);      // на север 10 м
+        assertEquals(55.0 + 10 / 111320.0, n[0], 1e-9); assertEquals(37.0, n[1], 1e-9);
+        double[] e = NmeaBridge.extrapolate(55.0, 37.0, 10f, 90f, 1.0);     // на восток 10 м
+        assertEquals(55.0, e[0], 1e-9); assertTrue(e[1] > 37.0);
+        double[] s = NmeaBridge.extrapolate(55.0, 37.0, 0.2f, 90f, 1.0);    // стоим: не двигаем
+        assertEquals(55.0, s[0], 0); assertEquals(37.0, s[1], 0);
+        double[] cap = NmeaBridge.extrapolate(55.0, 37.0, 10f, 0f, 30.0);   // потолок 3 с
+        assertEquals(55.0 + 30 / 111320.0, cap[0], 1e-9);
+    }
 }
