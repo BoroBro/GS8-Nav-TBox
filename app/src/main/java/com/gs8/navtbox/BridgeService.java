@@ -1545,10 +1545,22 @@ public class BridgeService extends Service {
      * видел панель недавно (<120 с) и дистанция фона не больше последней CV (+30 м допуск на округление,
      * т.е. манёвр тот же, а не новый) — берём стрелку из последнего кадра CV. Возвращает копию.
      */
+    private long mCarryBlockedScrMs = -1;   // кадр CV, чья стрелка уже относится к прошлому манёвру
+    private int mCarryPrevDist = -1;        // дальность фона на прошлом вызове
+
     private NavParsers.NavManeuver carryCvIcon(NavParsers.NavManeuver m, NavParsers.NavManeuver scr, long scrMs, long now) {
-        if (m == null || m.tbt != NavParsers.TBT_UNKNOWN || scr == null || !scr.navigating || scrMs == 0) return m;
-        if (now - scrMs > 120000 || scr.tbt <= 0) return m;
+        if (m == null || m.tbt != NavParsers.TBT_UNKNOWN) { mCarryPrevDist = -1; return m; }
+        // дальность фона выросла — начался новый манёвр: стрелка от CV-кадра, снятого до этого, уже чужая
+        if (mCarryPrevDist >= 0 && m.distMeters > mCarryPrevDist + 30 && scrMs != 0) {
+            mCarryBlockedScrMs = scrMs;
+            Log.i(TAG, "cvicon: новый манёвр (" + mCarryPrevDist + " -> " + m.distMeters + " м), старая стрелка сброшена");
+        }
+        mCarryPrevDist = m.distMeters;
+        if (scr == null || !scr.navigating || scrMs == 0) return m;
+        if (scrMs == mCarryBlockedScrMs) return m;
+        if (now - scrMs > 600000 || scr.tbt <= 0) return m;
         if (m.distMeters < 0 || scr.distMeters < 0 || m.distMeters > scr.distMeters + 30) return m;
+        if (m.maneuverText != null && m.maneuverText.toLowerCase(java.util.Locale.ROOT).contains("камер")) return m;
         NavParsers.NavManeuver c = new NavParsers.NavManeuver();
         c.navigating = m.navigating; c.distMeters = m.distMeters; c.tbt = scr.tbt;
         c.maneuverText = m.maneuverText; c.remaining = m.remaining; c.eta = m.eta; c.duration = m.duration;
