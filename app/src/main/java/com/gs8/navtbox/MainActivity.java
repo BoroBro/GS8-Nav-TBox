@@ -1063,7 +1063,7 @@ public class MainActivity extends Activity {
         if (!mGu) {
             gap(leftCol);
             LinearLayout nb = ui.group("Мост x7_gps");
-            nb.addView(ui.text("Шлёт фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) по UDP на 127.0.0.1:50506. Нужен отдельно установленный демон gpsbridge с root; без него ничего не происходит. По умолчанию выключено.", 16, ui.warn, false));
+            nb.addView(ui.text("Пишет фикс ГУ (раз в секунду, только свежий, до 25 м, от 4 спутников) прямо в сокет @x7_gps. Работает при источнике «x7_gps»; root и демон не нужны.", 16, ui.warn, false));
             ui.row(nb, "Скорость в мосте", "Как есть: скорость пакета ГУ (по умолчанию). CAN: истинная скорость машины без сглаживания. Приборка: CAN по таблице приборки (включайте только если на ГУ выключено «Скорость в навигаторе как на приборке», иначе поправка удвоится). Скорость CAN идёт, только если на ГУ источник скорости «С машины (CAN)». Курс не меняется",
                 ui.segment(new String[]{"Как есть", "CAN", "Приборка"}, mPrefs.getInt(BridgeService.K_NMEA_SPD, 0), new Ui.IntCb() { public void on(int v) {
                     mPrefs.edit().putInt(BridgeService.K_NMEA_SPD, v).apply(); BridgeService.NMEA_SPD = v; apply(); }}));
