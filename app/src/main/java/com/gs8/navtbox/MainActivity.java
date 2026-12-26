@@ -590,6 +590,20 @@ public class MainActivity extends Activity {
         return v;
     }
     /** Последняя добавленная в группу строка видна только в расширенном режиме. */
+    /** Строка-степпер целой настройки зоны камеры (расширенная, зависит от «Только в зоне камер»); значение применяется сразу через loadPrefs(). */
+    private void camStepper(LinearLayout g, String title, String sub, final String key, final int def, final int min, final int max, final int step, final String unit) {
+        final Ui.Stepper st = ui.stepper(mPrefs.getInt(key, def) + " " + unit, null, null);
+        ui.row(g, title, sub, stepperView(st.view, new Runnable() { public void run() {
+            int c = Math.max(min, mPrefs.getInt(key, def) - step);
+            mPrefs.edit().putInt(key, c).apply(); apply(); st.value.setText(c + " " + unit);
+        }}, new Runnable() { public void run() {
+            int c = Math.min(max, mPrefs.getInt(key, def) + step);
+            mPrefs.edit().putInt(key, c).apply(); apply(); st.value.setText(c + " " + unit);
+        }}));
+        markDep(g, BridgeService.K_TTS_CAM);
+        advRow(g);
+    }
+
     private void advRow(LinearLayout g) { View r = g.getChildAt(g.getChildCount() - 1); mAdvViews.add(r); markAdv(r); }
     /** Метка «Расширенная» под названием строки (строка = hbox, слева vbox: название, подпись, условия). */
     private void markAdv(View row) {
@@ -823,6 +837,57 @@ public class MainActivity extends Activity {
                 }}));
             ui.row(g, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки, а не заниженную реальную. Путь до манёвра считается по реальной скорости", ui.toggle(mPrefs.getBoolean(BridgeService.K_X_ICMSPD, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_X_ICMSPD, v).apply(); BridgeService.X_ICMSPD = v; apply(); return true; }}));
+            mGuLock.add(g);
+            left.addView(g); gap(left);
+
+            // ---------- Озвучка лимита скорости (ГУ)
+            g = ui.group("Озвучка лимита скорости");
+            ui.row(g, "Озвучивать лимит скорости", "Говорит «Лимит 60 км/ч» при смене знака на карте Yango",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_LIM, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_LIM, v).apply(); BridgeService.TTS_LIM = v; apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_LIM);
+            ui.row(g, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_OVER, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_OVER, v).apply(); BridgeService.TTS_OVER = v; apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_OVER);
+            final Ui.Stepper ms = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) + " км/ч", null, null);
+            ui.row(g, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", stepperView(ms.view, new Runnable() { public void run() {
+                int c = Math.max(0, mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) - 1);
+                mPrefs.edit().putInt(BridgeService.K_TTS_MARGIN, c).apply(); BridgeService.TTS_MARGIN = c;
+                ms.value.setText(c + " км/ч");
+            }}, new Runnable() { public void run() {
+                int c = Math.min(30, mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) + 1);
+                mPrefs.edit().putInt(BridgeService.K_TTS_MARGIN, c).apply(); BridgeService.TTS_MARGIN = c;
+                ms.value.setText(c + " км/ч");
+            }}));
+            markDep(g, BridgeService.K_TTS_MARGIN);
+            final int[] gapv = {5, 10, 20, 30, 60};
+            int gi = 2; int curG = mPrefs.getInt(BridgeService.K_TTS_OVER_GAP, 20);
+            for (int i = 0; i < gapv.length; i++) if (gapv[i] == curG) gi = i;
+            ui.row(g, "Повторять не чаще, чем раз в", null,
+                ui.segment(new String[]{"5 с", "10 с", "20 с", "30 с", "60 с"}, gi, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putInt(BridgeService.K_TTS_OVER_GAP, gapv[v]).apply(); BridgeService.TTS_OVER_GAP = gapv[v];
+                }}));
+            markDep(g, BridgeService.K_TTS_OVER_GAP);
+            ui.row(g, "Превышение только в зоне камер", "Вне камер превышение молчит; зона — пока Yango показывает «Камера контроля скорости»",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_CAM, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_CAM, v).apply(); BridgeService.TTS_CAM = v; apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_CAM);
+            final int[] winv = {300, 500, 700};
+            int wi = 1; int curW = mPrefs.getInt(BridgeService.K_TTS_CAM_WIN, 500);
+            for (int i = 0; i < winv.length; i++) if (winv[i] == curW) wi = i;
+            ui.row(g, "Окно зоны камеры для лимитов 80+", "За сколько метров до камеры следить при лимите 80 и скорости выше 80; для 60–70: 300 м, 40–50: 200 м, 20–30: 120 м",
+                ui.segment(new String[]{"300 м", "500 м", "700 м"}, wi, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putInt(BridgeService.K_TTS_CAM_WIN, winv[v]).apply(); BridgeService.TTS_CAM_WIN = winv[v];
+                }}));
+            markDep(g, BridgeService.K_TTS_CAM_WIN);
+            advRow(g);
+            camStepper(g, "Окно камеры при лимите 20–30", "м до камеры", BridgeService.K_TTS_CAM_W30, 120, 50, 500, 10, "м");
+            camStepper(g, "Окно камеры при лимите 40–50", "м до камеры", BridgeService.K_TTS_CAM_W50, 200, 50, 500, 10, "м");
+            camStepper(g, "Окно камеры при лимите 60–70", "м до камеры", BridgeService.K_TTS_CAM_W70, 300, 50, 800, 10, "м");
+            camStepper(g, "Запас времени до камеры", "с; окно не меньше пути за это время на текущей скорости", BridgeService.K_TTS_CAM_REACH, 5, 0, 15, 1, "с");
             mGuLock.add(g);
             left.addView(g); gap(left);
 

@@ -173,6 +173,23 @@ public class BridgeService extends Service {
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
     public static final String K_TTS_LEAD = "tts_lead_m";      // за сколько метров до манёвра говорить
+    // Озвучка лимита скорости (3.44): сам лимит, превышение, допуск в км/ч, пауза между повторами
+    public static final String K_TTS_LIM = "tts_lim_on", K_TTS_OVER = "tts_over_on", K_TTS_MARGIN = "tts_over_margin", K_TTS_OVER_GAP = "tts_over_gap_s";
+    public static volatile boolean TTS_LIM = false, TTS_OVER = false;
+    public static volatile int TTS_MARGIN = 0, TTS_OVER_GAP = 20;
+    public static final String K_TTS_CAM = "tts_cam_only", K_TTS_CAM_WIN = "tts_cam_win";
+    public static final String K_TTS_CAM_W30 = "tts_cam_w30", K_TTS_CAM_W50 = "tts_cam_w50", K_TTS_CAM_W70 = "tts_cam_w70", K_TTS_CAM_REACH = "tts_cam_reach_s";
+    public static volatile boolean TTS_CAM = false;
+    public static volatile int TTS_CAM_WIN = 500;
+    public static volatile int BNAV_CAM = -1;          // дистанция до камеры из карточки Yango (бокс прислал в NV1), м; -1 — карточки нет
+    public static volatile long BNAV_CAM_MS = 0;
+    public static volatile int BNAV_LIM = 0;           // лимит скорости с экрана Yango (бокс прислал в NV1), км/ч; 0 — нет
+    public static volatile long BNAV_LIM_MS = 0;
+    /** Нужно ли читать знак лимита с экрана Yango: локально включена озвучка лимита/превышения, либо с бокса так настроен ГУ. */
+    public static boolean limitWanted() {
+        if (TTS_LIM || TTS_OVER) return true;
+        return "1".equals(RemoteCfg.boxValue(K_TTS_LIM)) || "1".equals(RemoteCfg.boxValue(K_TTS_OVER));
+    }
     public static final String K_TTS_CH  = "tts_channel";      // канал озвучки: MEDIA / NAV / ACC
     public static final String K_NEAR_ZERO_S = "near_zero_hold_s"; // сколько держать «0 м» после манёвра, сек
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
@@ -438,6 +455,15 @@ public class BridgeService extends Service {
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
+        TTS_LIM = mPrefs.getBoolean(K_TTS_LIM, false); TTS_OVER = mPrefs.getBoolean(K_TTS_OVER, false);
+        TTS_CAM = mPrefs.getBoolean(K_TTS_CAM, false);
+        TTS_CAM_WIN = mPrefs.getInt(K_TTS_CAM_WIN, 500);
+        TtsAnnouncer.camW30 = Math.max(50, Math.min(500, mPrefs.getInt(K_TTS_CAM_W30, 120)));
+        TtsAnnouncer.camW50 = Math.max(50, Math.min(500, mPrefs.getInt(K_TTS_CAM_W50, 200)));
+        TtsAnnouncer.camW70 = Math.max(50, Math.min(800, mPrefs.getInt(K_TTS_CAM_W70, 300)));
+        TtsAnnouncer.camReachS = Math.max(0, Math.min(15, mPrefs.getInt(K_TTS_CAM_REACH, 5)));
+        TTS_MARGIN = Math.max(0, Math.min(30, mPrefs.getInt(K_TTS_MARGIN, 0)));
+        TTS_OVER_GAP = Math.max(5, Math.min(60, mPrefs.getInt(K_TTS_OVER_GAP, 20)));
         TtsAnnouncer.leadM = Math.max(80, Math.min(1000, mPrefs.getInt(K_TTS_LEAD, 300)));
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         NEAR_ZERO_S = Math.max(1, Math.min(15, mPrefs.getInt(K_NEAR_ZERO_S, 5)));
@@ -1478,6 +1504,15 @@ public class BridgeService extends Service {
                     }
                 }
             }
+            if (TTS_ON && mTts != null && (TTS_LIM || TTS_OVER)) {
+                long nowL = SystemClock.elapsedRealtime();
+                int lim = (BNAV_LIM_MS != 0 && nowL - BNAV_LIM_MS < 8000) ? BNAV_LIM : 0;
+                float kmh = -1f;
+                if (CanBridge.speedKmh >= 0 && (nowL - CanBridge.speedMs) < 1500) kmh = CanBridge.speedKmh;   // реальная скорость, без формулы приборки
+                else if (BNAV_SPD >= 0f && BNAV_MS != 0 && nowL - BNAV_MS < 4000) kmh = BNAV_SPD * 3.6f;
+                int cam = (BNAV_CAM_MS != 0 && nowL - BNAV_CAM_MS < 4000) ? BNAV_CAM : -1;
+                mTts.announceLimit(lim, kmh, TTS_LIM, TTS_OVER, TTS_MARGIN, TTS_OVER_GAP, TTS_CAM, cam, TTS_CAM_WIN);
+            }
         } catch (Exception ignore) {}
         if (mDiagTickN % 25 == 0 && DEBUG_ON) {   // автоотключение отладки по таймеру работает и при закрытом окне
             long until = mPrefs.getLong(K_DEBUG_UNTIL, 0);
@@ -1755,8 +1790,13 @@ public class BridgeService extends Service {
         try {
             logManeuverIfChanged(m);
             int dest = NavParsers.parseDistance(m.remaining);
-            String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d,%.1f",
-                    m.tbt, m.distMeters, dest, m.navigating ? 1 : 0, CAR_SPD > 0 ? CAR_SPD : 0f);
+            int lim = ScreenNavReader.limitKmh();
+            int cam = -1;   // карточка «Камера контроля скорости» в уведомлении Yango: дистанция до камеры
+            NavParsers.NavManeuver nt = NavNotificationListener.last;
+            if (nt != null && NavNotificationListener.lastMs != 0 && System.currentTimeMillis() - NavNotificationListener.lastMs < 4000
+                    && nt.maneuverText != null && nt.maneuverText.toLowerCase(Locale.ROOT).contains("камер")) cam = nt.distMeters;
+            String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d,%.1f,%d,%d",
+                    m.tbt, m.distMeters, dest, m.navigating ? 1 : 0, CAR_SPD > 0 ? CAR_SPD : 0f, lim, cam);
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
@@ -1802,6 +1842,10 @@ public class BridgeService extends Service {
                                 BNAV_DEST = Integer.parseInt(f[3]);
                                 BNAV_SPD  = (f.length > 5) ? Float.parseFloat(f[5]) : 0f;
                                 BNAV_MS   = SystemClock.elapsedRealtime();
+                                int lim = (f.length > 6) ? Integer.parseInt(f[6].trim()) : 0;
+                                BNAV_LIM = lim; if (lim > 0) BNAV_LIM_MS = BNAV_MS;
+                                int cam = (f.length > 7) ? Integer.parseInt(f[7].trim()) : -1;
+                                BNAV_CAM = cam; if (cam >= 0) BNAV_CAM_MS = BNAV_MS;
                                 BNAV_RX_CNT++;
                             } else {
                                 BNAV_MS = 0;   // ведение кончилось -> дадим HUD погаснуть

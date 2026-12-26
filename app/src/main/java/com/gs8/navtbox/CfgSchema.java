@@ -29,7 +29,7 @@ public final class CfgSchema {
         }
     }
 
-    private static final String G_HUD = "Манёвры на HUD", G_NEAR = "Ближний режим манёвров", G_EXP = "Опыты ближнего режима";
+    private static final String G_HUD = "Манёвры на HUD", G_LIM = "Озвучка лимита скорости", G_NEAR = "Ближний режим манёвров", G_EXP = "Опыты ближнего режима";
 
     public static final Def[] ALL = new Def[]{
         new Def(BridgeService.K_HUD, G_HUD, "Показывать манёвры на HUD", "Вывод на приборную панель", B, 0, 0, 0, null, null, null, "0", true),
@@ -43,6 +43,18 @@ public final class CfgSchema {
         new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
             new String[]{"GPS", "AUTO_CAN"}, new String[]{"GPS", "С машины (CAN)"}, "GPS", false),
         new Def(BridgeService.K_X_ICMSPD, G_HUD, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_LIM, G_LIM, "Озвучивать лимит скорости", "Говорит «Лимит 60 км/ч» при смене знака на карте Yango", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_OVER, G_LIM, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_MARGIN, G_LIM, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", I, 0, 30, 1, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_OVER_GAP, G_LIM, "Повторять не чаще, чем раз в", null, I, 0, 0, 0,
+            new int[]{5, 10, 20, 30, 60}, null, new String[]{"5 с", "10 с", "20 с", "30 с", "60 с"}, "20", false),
+        new Def(BridgeService.K_TTS_CAM, G_LIM, "Превышение только в зоне камер", "Вне камер превышение молчит; зона — пока Yango показывает «Камера контроля скорости»", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_CAM_WIN, G_LIM, "Окно зоны камеры для лимитов 80+", "За сколько метров до камеры следить при лимите 80 и скорости выше 80; для 60–70: 300 м, 40–50: 200 м, 20–30: 120 м", I, 0, 0, 0,
+            new int[]{300, 500, 700}, null, new String[]{"300 м", "500 м", "700 м"}, "500", false),
+        new Def(BridgeService.K_TTS_CAM_W30, G_LIM, "Окно камеры при лимите 20–30", "м до камеры", I, 50, 500, 10, null, null, null, "120", false),
+        new Def(BridgeService.K_TTS_CAM_W50, G_LIM, "Окно камеры при лимите 40–50", "м до камеры", I, 50, 500, 10, null, null, null, "200", false),
+        new Def(BridgeService.K_TTS_CAM_W70, G_LIM, "Окно камеры при лимите 60–70", "м до камеры", I, 50, 800, 10, null, null, null, "300", false),
+        new Def(BridgeService.K_TTS_CAM_REACH, G_LIM, "Запас времени до камеры", "с; окно не меньше пути за это время на текущей скорости", I, 0, 15, 1, null, null, null, "5", false),
         new Def(BridgeService.K_NEAR_ON, G_NEAR, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango", B, 0, 0, 0, null, null, null, "1", false),
         new Def(BridgeService.K_DIST_OFS, G_NEAR, "Поправка дистанции", "м; к дистанции при входе в ближний режим", I, -150, 100, 10, null, null, null, "0", false),
         new Def(BridgeService.K_NEAR_THR, G_NEAR, "Включать, когда до манёвра меньше", "м, 50–350 с шагом 50", I, 50, 350, 50, null, null, null, "200", false),
@@ -64,6 +76,16 @@ public final class CfgSchema {
     public static final String[][] DEPS = {
         {BridgeService.K_TTS_CH, BridgeService.K_TTS},
         {BridgeService.K_TTS_LEAD, BridgeService.K_TTS},
+        {BridgeService.K_TTS_LIM, BridgeService.K_TTS},
+        {BridgeService.K_TTS_OVER, BridgeService.K_TTS},
+        {BridgeService.K_TTS_CAM, BridgeService.K_TTS_OVER},
+        {BridgeService.K_TTS_CAM_WIN, BridgeService.K_TTS_CAM},
+        {BridgeService.K_TTS_CAM_W30, BridgeService.K_TTS_CAM},
+        {BridgeService.K_TTS_CAM_W50, BridgeService.K_TTS_CAM},
+        {BridgeService.K_TTS_CAM_W70, BridgeService.K_TTS_CAM},
+        {BridgeService.K_TTS_CAM_REACH, BridgeService.K_TTS_CAM},
+        {BridgeService.K_TTS_MARGIN, BridgeService.K_TTS_OVER},
+        {BridgeService.K_TTS_OVER_GAP, BridgeService.K_TTS_OVER},
         {BridgeService.K_DIST_OFS, BridgeService.K_NEAR_ON},
         {BridgeService.K_NEAR_THR, BridgeService.K_NEAR_ON},
         {BridgeService.K_NEAR_ZERO_S, BridgeService.K_NEAR_ON},
@@ -80,6 +102,7 @@ public final class CfgSchema {
 
     /** Настройки схемы (ALL), которые прячутся, пока выключено «Показывать расширенные настройки». Зависимая от расширенной тоже расширенная. */
     public static final String[] ADV = {
+        BridgeService.K_TTS_CAM_WIN, BridgeService.K_TTS_CAM_W30, BridgeService.K_TTS_CAM_W50, BridgeService.K_TTS_CAM_W70, BridgeService.K_TTS_CAM_REACH,
         BridgeService.K_NEAR_THR, BridgeService.K_NEAR_ZERO_S, BridgeService.K_NEAR_COEF,
         BridgeService.K_X_SNAPDN, BridgeService.K_X_SNAPMOVE, BridgeService.K_X_SNAPOFS, BridgeService.K_X_FASTSCAN,
     };
