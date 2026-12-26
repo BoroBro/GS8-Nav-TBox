@@ -308,6 +308,7 @@ public class BridgeService extends Service {
     private float mTurnRate = 0f;   // град/с, оценка по двум последним фиксам
     private int mUpCnt = 0, mDownCnt = 0;
     private long mLastSendMs = 0;
+    private int mWatchTick = 0;
     private long mGnssStartRt = 0; private boolean mColdFirstStatusLogged, mColdFirstFixLogged;
     private volatile long mLastOwnFixRtMs = 0;  // когда свой приёмник последний раз дал фикс
     private long mLastKickRtMs = 0;
@@ -563,7 +564,10 @@ public class BridgeService extends Service {
                     WD_ACTION = "GPS выключен в настройках локации — перезапуск бесполезен";
                 }
             }
-            if (SRC_ON) { autoDetectPeerFromGateway(); sendGnssState(now); }   // шлюз перепроверяем каждые 4 с: бокс мог сменить подсеть
+            if (SRC_ON) {
+                if ((mWatchTick++ & 3) == 0) autoDetectPeerFromGateway();   // шлюз перепроверяем каждые ~16 с (чтение DHCP-данных из памяти, радио не трогает): бокс мог сменить подсеть
+                sendGnssState(now);
+            }
         } catch (Exception ignore) {}
         if (mWatchOn) mH.postDelayed(this, WATCH_MS);
     }};
