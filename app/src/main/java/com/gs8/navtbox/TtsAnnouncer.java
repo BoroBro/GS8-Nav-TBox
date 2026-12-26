@@ -9,6 +9,8 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 
+import com.gs8.navtbox.leahtts.LeahProbe;
+
 import java.util.List;
 import java.util.Locale;
 
@@ -31,6 +33,12 @@ public class TtsAnnouncer {
      *  «навигация»; GIS11 — тот же поток через KEY_PARAM_STREAM=11 без AudioAttributes (запасной способ). */
     public static volatile String channel = "GIS";
     private String initChannel = "GIS";
+    /** За сколько метров до манёвра говорить первую фразу (настройка tts_lead_m). Вторая, «у самого манёвра», — на 80 м, если запас больше 150 м. */
+    public static volatile int leadM = 300;
+    /** Движок, на котором поднят TTS: встроенный Leah (если файл Karta читается) или системный по умолчанию. */
+    public static volatile String engineName = "—";
+    private boolean usingLeah = false;
+    private long lastLeahCheck = 0;
     private Context appCtx;
 
     private AudioManager am;
@@ -55,7 +63,9 @@ public class TtsAnnouncer {
         appCtx = ctx.getApplicationContext(); initChannel = channel; instance = this;
         try { am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignore) {}
         try {
-            tts = new TextToSpeech(ctx.getApplicationContext(), new TextToSpeech.OnInitListener() {
+            usingLeah = LeahProbe.fileReadable();
+            lastLeahCheck = System.currentTimeMillis();
+            TextToSpeech.OnInitListener il = new TextToSpeech.OnInitListener() {
                 @Override public void onInit(int st) {
                     if (st != TextToSpeech.SUCCESS) {
                         available = false; status = "нет TTS-движка (код " + st + ")";
@@ -71,7 +81,8 @@ public class TtsAnnouncer {
                     int engines = 0;
                     try { List<TextToSpeech.EngineInfo> es = tts.getEngines(); engines = es == null ? 0 : es.size(); }
                     catch (Throwable ignore) {}
-                    status = "движков " + engines + ", рус голос: " + (ruOk ? "да" : "нет");
+                    engineName = usingLeah ? "Leah (встроенный)" : String.valueOf(tts.getDefaultEngine());
+                    status = "движок " + engineName + ", всего " + engines + ", рус голос: " + (ruOk ? "да" : "нет");
                     try {
                         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                             @Override public void onStart(String id) { started = true; lastResult = "играет (onStart)"; Dbg.log(TAG, "onStart " + id); }
@@ -84,7 +95,9 @@ public class TtsAnnouncer {
                     ready = true;
                     Log.i(TAG, status);
                 }
-            });
+            };
+            tts = usingLeah ? new TextToSpeech(ctx.getApplicationContext(), il, LeahProbe.ENGINE_PACKAGE)
+                            : new TextToSpeech(ctx.getApplicationContext(), il);
         } catch (Throwable t) {
             available = false; status = "ошибка init: " + t;
             Log.w(TAG, "init", t);
@@ -96,12 +109,18 @@ public class TtsAnnouncer {
         if (tts != null && !channel.equals(initChannel) && appCtx != null) {   // смена канала: GIS11 требует движок без AudioAttributes
             ready = false; shutdown(); init(appCtx); return;
         }
+        long nowCk = System.currentTimeMillis();
+        if (tts != null && appCtx != null && nowCk - lastLeahCheck > 15000) {   // файл Karta стал читаемым (право выдали) или пропал: переподнимаем движок
+            lastLeahCheck = nowCk;
+            if (LeahProbe.fileReadable() != usingLeah) { ready = false; shutdown(); init(appCtx); return; }
+        }
         if (!ready || tts == null) return;
         String phrase = NavParsers.tbtToPhraseRu(tbt);
         if (phrase.isEmpty() && tbt != NavParsers.TBT_DESTINATION) return;
 
         long now = System.currentTimeMillis();
-        int bucket = distBucket(distMeters);
+        int bucket = distBucket(distMeters, leadM);
+        if (bucket == SILENT) return;   // ещё дальше, чем «за сколько говорить»
         // смена типа манёвра считается новым манёвром, только если держится дольше TBT_STABLE_MS (CV/уведомление мигают стрелкой)
         if (tbt != curTbt) {
             if (pendTbt != tbt) { pendTbt = tbt; pendSince = now; return; }
@@ -212,12 +231,14 @@ public class TtsAnnouncer {
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignore) {} tts = null; }
     }
 
-    private static int distBucket(int m) {
+    static final int SILENT = 4;
+
+    /** Зона дистанции: SILENT — дальше lead (молчим); 1 — первая фраза (до lead); 0 — «у самого манёвра» (≤80 м, только если lead > 150 м). −1 — дистанции нет. */
+    static int distBucket(int m, int lead) {
         if (m < 0) return -1;
-        if (m > 500) return 3;
-        if (m > 200) return 2;
-        if (m > 80)  return 1;
-        return 0;
+        if (m > lead) return SILENT;
+        if (lead > 150 && m <= 80) return 0;
+        return 1;
     }
 
     private static String distWordsRu(int m) {
