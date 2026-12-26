@@ -16,7 +16,7 @@
 
 Диапазоны и умолчания на экране ГУ и в `CfgSchema` должны совпадать (тест проверяет только, что умолчание укладывается в диапазон).
 
-## Таблица (SCHEMA 7)
+## Таблица (SCHEMA 9)
 
 Управляются с бокса (`CfgSchema.ALL`):
 
@@ -25,8 +25,15 @@
 | Манёвры на HUD | Показывать манёвры на HUD (с подтверждением) | hud_out |
 | | Голосовые подсказки | tts_on |
 | | Канал озвучки | tts_channel |
-| | За сколько до манёвра говорить (3.43, SCHEMA 7) | tts_lead_m |
-| | Сколько держать «Вы прибыли» | finish_hold_s |
+| | За сколько до манёвра говорить (3.43, SCHEMA 9) | tts_lead_m |
+| Озвучка лимита скорости (3.44, SCHEMA 9) | Озвучивать лимит скорости | tts_lim_on |
+| | Озвучивать превышение скорости | tts_over_on |
+| | Допуск превышения, км/ч | tts_over_margin |
+| | Повторять не чаще, чем раз в | tts_over_gap_s |
+| | Превышение только в зоне камер (3.45, SCHEMA 9) | tts_cam_only |
+| | Окно зоны камеры для лимитов 80+ (расширенная) | tts_cam_win |
+| | Окна камеры при лимитах 20–30 / 40–50 / 60–70 и запас времени (расширенные) | tts_cam_w30, tts_cam_w50, tts_cam_w70, tts_cam_reach_s |
+| Манёвры на HUD | Сколько держать «Вы прибыли» | finish_hold_s |
 | | Откуда брать скорость | speed_source |
 | | Скорость в навигаторе как на приборке (бывш. «Скорость наружу…»; SCHEMA 2; в 3.32 перенесена из ближнего режима, от него не зависит) | x_icmspd |
 | Ближний режим | Считать дистанцию самим | near_on |
@@ -52,7 +59,9 @@
 
 | Родитель | Зависимые |
 |---|---|
-| tts_on | tts_channel, tts_lead_m |
+| tts_on | tts_channel, tts_lead_m, tts_lim_on, tts_over_on |
+| tts_over_on | tts_over_margin, tts_over_gap_s, tts_cam_only |
+| tts_cam_only | tts_cam_win, tts_cam_w30, tts_cam_w50, tts_cam_w70, tts_cam_reach_s |
 | near_on | hud_dist_ofs, near_thr_m, near_zero_hold_s, near_coef_pct, x_near1m, x_snapdn |
 | x_snapdn | x_snapmove, x_snapofs |
 | overlay_on | ovl_size, ovl_alpha, ovl_sats, ovl_coord |
