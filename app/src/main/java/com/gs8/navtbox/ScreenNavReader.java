@@ -25,6 +25,12 @@ public class ScreenNavReader {
 
     public static volatile NavParsers.NavManeuver last = null;
     public static volatile long   lastMs = 0;         // когда CV увидел панель (System.currentTimeMillis)
+    public static volatile long lastLimitMs = 0;
+    /** Лимит с экрана Yango, км/ч; 0 — не виден/устарел (старше 8 с). */
+    public static int limitKmh() {
+        if (lastLimitMs == 0 || System.currentTimeMillis() - lastLimitMs > 8000) return 0;
+        try { int v = Integer.parseInt(lastLimit); return v >= 10 && v <= 140 ? v : 0; } catch (Exception e) { return 0; }
+    }
     public static volatile String lastLimit = "?";    // ограничение скорости с карты Yango (для HUD, п.3)
     public static volatile String status = "выкл";
     public static volatile int    frames = 0;
@@ -131,6 +137,7 @@ public class ScreenNavReader {
             long t0 = SystemClock.elapsedRealtime();
             long curInterval = effectiveIntervalMs();
             try {
+                NavVision.READ_LIMIT = BridgeService.limitWanted();   // знак лимита читаем, только пока нужна озвучка
                 Bitmap bm = grabScreen();
                 if (bm != null) {
                     int w = bm.getWidth(), h = bm.getHeight();
@@ -142,6 +149,7 @@ public class ScreenNavReader {
                     bm.recycle();
                     NavVision.Result r = NavVision.recognize(px, w, h, arrows, lanes, digM, digB, uMm, uMkm, uBm, uBkm);
                     frames++;
+                    if (NavVision.READ_LIMIT && !"?".equals(r.limit)) { lastLimit = r.limit; lastLimitMs = System.currentTimeMillis(); }
                     long now = System.currentTimeMillis();
                     if (r.ok() && r.distMeters() >= 0) {
                         NavParsers.NavManeuver m = new NavParsers.NavManeuver();
@@ -152,7 +160,7 @@ public class ScreenNavReader {
                         m.hasIcon = r.tbt > 0;
                         m.sourcePkg = "screen-cv";
                         m.profile = "CV";
-                        last = m; lastMs = now; lastLimit = r.limit;
+                        last = m; lastMs = now;
                         status = "манёвр: " + r;
                         BridgeService svc = BridgeService.INSTANCE;
                         if (svc != null) svc.pushNavNow();

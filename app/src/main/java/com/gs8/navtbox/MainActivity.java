@@ -826,6 +826,39 @@ public class MainActivity extends Activity {
             mGuLock.add(g);
             left.addView(g); gap(left);
 
+            // ---------- Озвучка лимита скорости (ГУ)
+            g = ui.group("Озвучка лимита скорости");
+            ui.row(g, "Озвучивать лимит скорости", "Говорит «Лимит 60 км/ч» при смене знака на карте Yango",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_LIM, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_LIM, v).apply(); BridgeService.TTS_LIM = v; apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_LIM);
+            ui.row(g, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_OVER, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_OVER, v).apply(); BridgeService.TTS_OVER = v; apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_OVER);
+            final Ui.Stepper ms = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) + " км/ч", null, null);
+            ui.row(g, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", stepperView(ms.view, new Runnable() { public void run() {
+                int c = Math.max(0, mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) - 1);
+                mPrefs.edit().putInt(BridgeService.K_TTS_MARGIN, c).apply(); BridgeService.TTS_MARGIN = c;
+                ms.value.setText(c + " км/ч");
+            }}, new Runnable() { public void run() {
+                int c = Math.min(30, mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) + 1);
+                mPrefs.edit().putInt(BridgeService.K_TTS_MARGIN, c).apply(); BridgeService.TTS_MARGIN = c;
+                ms.value.setText(c + " км/ч");
+            }}));
+            markDep(g, BridgeService.K_TTS_MARGIN);
+            final int[] gapv = {5, 10, 20, 30, 60};
+            int gi = 2; int curG = mPrefs.getInt(BridgeService.K_TTS_OVER_GAP, 20);
+            for (int i = 0; i < gapv.length; i++) if (gapv[i] == curG) gi = i;
+            ui.row(g, "Повторять не чаще, чем раз в", null,
+                ui.segment(new String[]{"5 с", "10 с", "20 с", "30 с", "60 с"}, gi, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putInt(BridgeService.K_TTS_OVER_GAP, gapv[v]).apply(); BridgeService.TTS_OVER_GAP = gapv[v];
+                }}));
+            markDep(g, BridgeService.K_TTS_OVER_GAP);
+            mGuLock.add(g);
+            left.addView(g); gap(left);
+
             // ---------- Ближний режим манёвров
             g = ui.group("Ближний режим манёвров");
             ui.row(g, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango",

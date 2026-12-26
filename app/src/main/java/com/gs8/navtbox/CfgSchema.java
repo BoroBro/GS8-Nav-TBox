@@ -29,7 +29,7 @@ public final class CfgSchema {
         }
     }
 
-    private static final String G_HUD = "Манёвры на HUD", G_NEAR = "Ближний режим манёвров", G_EXP = "Опыты ближнего режима";
+    private static final String G_HUD = "Манёвры на HUD", G_LIM = "Озвучка лимита скорости", G_NEAR = "Ближний режим манёвров", G_EXP = "Опыты ближнего режима";
 
     public static final Def[] ALL = new Def[]{
         new Def(BridgeService.K_HUD, G_HUD, "Показывать манёвры на HUD", "Вывод на приборную панель", B, 0, 0, 0, null, null, null, "0", true),
@@ -43,6 +43,11 @@ public final class CfgSchema {
         new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
             new String[]{"GPS", "AUTO_CAN"}, new String[]{"GPS", "С машины (CAN)"}, "GPS", false),
         new Def(BridgeService.K_X_ICMSPD, G_HUD, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_LIM, G_LIM, "Озвучивать лимит скорости", "Говорит «Лимит 60 км/ч» при смене знака на карте Yango", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_OVER, G_LIM, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_MARGIN, G_LIM, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", I, 0, 30, 1, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_OVER_GAP, G_LIM, "Повторять не чаще, чем раз в", null, I, 0, 0, 0,
+            new int[]{5, 10, 20, 30, 60}, null, new String[]{"5 с", "10 с", "20 с", "30 с", "60 с"}, "20", false),
         new Def(BridgeService.K_NEAR_ON, G_NEAR, "Считать дистанцию до манёвра самим", "Вблизи манёвра точнее, чем данные Yango", B, 0, 0, 0, null, null, null, "1", false),
         new Def(BridgeService.K_DIST_OFS, G_NEAR, "Поправка дистанции", "м; к дистанции при входе в ближний режим", I, -150, 100, 10, null, null, null, "0", false),
         new Def(BridgeService.K_NEAR_THR, G_NEAR, "Включать, когда до манёвра меньше", "м, 50–350 с шагом 50", I, 50, 350, 50, null, null, null, "200", false),
@@ -64,6 +69,10 @@ public final class CfgSchema {
     public static final String[][] DEPS = {
         {BridgeService.K_TTS_CH, BridgeService.K_TTS},
         {BridgeService.K_TTS_LEAD, BridgeService.K_TTS},
+        {BridgeService.K_TTS_LIM, BridgeService.K_TTS},
+        {BridgeService.K_TTS_OVER, BridgeService.K_TTS},
+        {BridgeService.K_TTS_MARGIN, BridgeService.K_TTS_OVER},
+        {BridgeService.K_TTS_OVER_GAP, BridgeService.K_TTS_OVER},
         {BridgeService.K_DIST_OFS, BridgeService.K_NEAR_ON},
         {BridgeService.K_NEAR_THR, BridgeService.K_NEAR_ON},
         {BridgeService.K_NEAR_ZERO_S, BridgeService.K_NEAR_ON},

@@ -225,8 +225,53 @@ public class TtsAnnouncer {
         try { am.abandonAudioFocusRequest(r); } catch (Throwable ignore) {}
     }
 
+    // ---------------------------------------------------------------- лимит скорости и превышение
+    private int limStable = 0, limCand = 0, limSpoken = 0;
+    private long limCandSince = 0, lastOverMs = 0, absentSince = 0;
+
+    /**
+     * Озвучка лимита (при смене знака, он должен продержаться 1,5 с) и превышения (скорость > лимит + допуск, не чаще gapS).
+     * lim = 0 — знака нет; kmh < 0 — скорости нет. Манёвр не прерываем: фразы лимита идут в очередь и пропускаются, если манёвр говорили <3 с назад.
+     */
+    public void announceLimit(int lim, float kmh, boolean limOn, boolean overOn, int margin, int gapS) {
+        if (!ready || tts == null) return;
+        long now = System.currentTimeMillis();
+        if (lim <= 0) { limCand = 0; if (absentSince == 0) absentSince = now; if (limSpoken != 0 && now - absentSince > 20000) limSpoken = 0; return; }
+        absentSince = 0;
+        if (lim != limCand) { limCand = lim; limCandSince = now; return; }
+        if (now - limCandSince < 1500) return;
+        if (now - lastSpokeMs < 3000) return;
+        boolean newLim = lim != limSpoken;
+        if (overOn && kmh >= 0 && kmh > lim + margin && now - lastOverMs >= gapS * 1000L && speakable(lim)) {
+            lastOverMs = now; limSpoken = lim; lastSpokeMs = now;
+            say("Внимание. Снизьте скорость. Лимит " + lim + " км/ч", "over-", false);
+        } else if (limOn && newLim && speakable(lim)) {
+            limSpoken = lim; lastSpokeMs = now;
+            say("Лимит " + lim + " км/ч", "lim-", false);
+        } else if (newLim && !speakable(lim)) {
+            limSpoken = lim;   // голос Leah не знает такого числа: молчим, а не называем чужое
+        }
+    }
+
+    /** Leah произносит только скорости 30–130 с шагом 10; другие движки — любые. */
+    private boolean speakable(int lim) { return !usingLeah || (lim >= 30 && lim <= 130 && lim % 10 == 0); }
+
+    private void say(String text, String idPrefix, boolean flush) {
+        try {
+            Bundle params = null;
+            AudioAttributes aa = attrs();
+            if ("GIS11".equals(channel)) { params = new Bundle(); params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11); }
+            else tts.setAudioAttributes(aa);
+            requestFocus(aa);
+            started = false; lastSpeakAt = System.currentTimeMillis(); lastResult = "отправлено движку: " + text;
+            int r = tts.speak(text, flush ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, idPrefix + lastSpeakAt);
+            Dbg.log(TAG, "speak '" + text + "' ch=" + channel + " -> " + (r == TextToSpeech.SUCCESS ? "OK" : "ERR " + r));
+            if (r != TextToSpeech.SUCCESS) abandonFocus();
+        } catch (Throwable t) { Log.w(TAG, "say", t); Dbg.log(TAG, "say exc " + t); abandonFocus(); }
+    }
+
     public void shutdown() {
-        ready = false; curTbt = 0; pendTbt = 0; lastBucket = 99; lastDist = -1;
+        ready = false; curTbt = 0; pendTbt = 0; lastBucket = 99; lastDist = -1; limCand = 0; limSpoken = 0;
         abandonFocus();
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignore) {} tts = null; }
     }
