@@ -74,10 +74,7 @@ public final class CfgSchema {
      * Используется и на ГУ, и на боксе (панель «ГУ»), чтобы правило было одно. Родитель обязан быть булевым ключом.
      */
     public static final String[][] DEPS = {
-        {BridgeService.K_TTS_CH, BridgeService.K_TTS},
         {BridgeService.K_TTS_LEAD, BridgeService.K_TTS},
-        {BridgeService.K_TTS_LIM, BridgeService.K_TTS},
-        {BridgeService.K_TTS_OVER, BridgeService.K_TTS},
         {BridgeService.K_TTS_CAM, BridgeService.K_TTS_OVER},
         {BridgeService.K_TTS_CAM_WIN, BridgeService.K_TTS_CAM},
         {BridgeService.K_TTS_CAM_W30, BridgeService.K_TTS_CAM},

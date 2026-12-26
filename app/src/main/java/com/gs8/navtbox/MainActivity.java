@@ -809,7 +809,6 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putString(BridgeService.K_TTS_CH, chv[v]).apply();
                     TtsAnnouncer.channel = chv[v];
                 }}));
-            markDep(g, BridgeService.K_TTS_CH);
             final int[] leadv = {100, 150, 200, 300, 500, 700, 1000};
             int li = 3; int curL = mPrefs.getInt(BridgeService.K_TTS_LEAD, 300);
             for (int i = 0; i < leadv.length; i++) if (leadv[i] == curL) li = i;
@@ -845,11 +844,9 @@ public class MainActivity extends Activity {
             ui.row(g, "Озвучивать лимит скорости", "Говорит «Лимит 60 км/ч» при смене знака на карте Yango",
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_LIM, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_TTS_LIM, v).apply(); BridgeService.TTS_LIM = v; apply(); applyDeps(); return true; }}));
-            markDep(g, BridgeService.K_TTS_LIM);
             ui.row(g, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»",
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_OVER, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_TTS_OVER, v).apply(); BridgeService.TTS_OVER = v; apply(); applyDeps(); return true; }}));
-            markDep(g, BridgeService.K_TTS_OVER);
             final Ui.Stepper ms = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) + " км/ч", null, null);
             ui.row(g, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", stepperView(ms.view, new Runnable() { public void run() {
                 int c = Math.max(0, mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) - 1);
