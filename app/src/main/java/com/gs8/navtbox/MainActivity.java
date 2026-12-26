@@ -1271,6 +1271,8 @@ public class MainActivity extends Activity {
         boolean car = BridgeService.MOCK_ACTIVE;
         long now = SystemClock.elapsedRealtime();
         long pktAge = BridgeService.LAST_PKT_MS == 0 ? -1 : now - BridgeService.LAST_PKT_MS;
+        // связь с ГУ: свежим считаем и служебный пакет GS1 (он идёт и без фикса GNSS на ГУ)
+        long linkAge = BridgeService.GU_ST_RT == 0 ? pktAge : (pktAge < 0 ? now - BridgeService.GU_ST_RT : Math.min(pktAge, now - BridgeService.GU_ST_RT));
         boolean hud = mPrefs.getBoolean(BridgeService.K_HUD, false);
 
         // баннер
@@ -1279,8 +1281,9 @@ public class MainActivity extends Activity {
             lvl = Ui.OFF; t = "Мост выключен"; s = mGu ? "Включите передачу координат на бокс в таблетках ниже" : "Включите приёмник координат в таблетках ниже";
         } else if (mGu) {
             boolean sending = BridgeService.SRC_SENT > 0;
-            lvl = sending ? Ui.OK : Ui.WARN;
-            t = sending ? "ГУ передаёт координаты на бокс" : "Ждём связи с боксом";
+            boolean beat = BridgeService.HB_SENT > 0;
+            lvl = (sending || beat) ? Ui.OK : Ui.WARN;
+            t = sending ? "ГУ передаёт координаты на бокс" : beat ? "На бокс шлём состояние, ждём фикс GNSS" : "Ждём связи с боксом";
             s = (hud ? "манёвры идут на приборную панель" : "вывод манёвров на HUD выключен") + " · послано пакетов " + BridgeService.SRC_SENT;
         } else if (car) {
             lvl = Ui.OK; t = "Навигатор получает координаты машины";
@@ -1295,15 +1298,16 @@ public class MainActivity extends Activity {
 
         // 0 связь
         if (mGu) {
-            ui.setStat(mCards[0], src ? (BridgeService.SRC_SENT > 0 ? Ui.OK : Ui.WARN) : Ui.OFF,
-                src ? (BridgeService.SRC_SENT > 0 ? "Идёт" : "Ждём") : "Выкл", null,
+            boolean beatOk = BridgeService.SRC_SENT > 0 || BridgeService.HB_SENT > 0;
+            ui.setStat(mCards[0], src ? (beatOk ? Ui.OK : Ui.WARN) : Ui.OFF,
+                src ? (BridgeService.SRC_SENT > 0 ? "Идёт" : beatOk ? "Идёт, без фикса" : "Ждём") : "Выкл", null,
                 "адресат: " + (BridgeService.PEER.isEmpty() ? "поиск (broadcast)" : BridgeService.PEER));
         } else {
-            boolean fresh = pktAge >= 0 && pktAge < 3000;
+            boolean fresh = linkAge >= 0 && linkAge < 6000;   // GS1 идёт раз в 4 с
             // Скан Wi-Fi на ГУ (каждые ~20 с) занимает радио на ~4 с: короткая пауза — не обрыв.
-            boolean pause = !fresh && pktAge >= 0 && pktAge < LINK_PAUSE_MS;
+            boolean pause = !fresh && linkAge >= 0 && linkAge < LINK_PAUSE_MS + 3000;
             ui.setStat(mCards[0], !sink ? Ui.OFF : fresh ? Ui.OK : pause ? Ui.WARN : Ui.ERR,
-                !sink ? "Выкл" : fresh ? "Есть" : pause ? "Пауза" : "Нет", (fresh || pause) ? fmtAge(pktAge) : null,
+                !sink ? "Выкл" : fresh ? "Есть" : pause ? "Пауза" : "Нет", (fresh || pause) ? fmtAge(linkAge) : null,
                 "пакетов от ГУ: " + BridgeService.SINK_RECV);
         }
         // 1 координаты

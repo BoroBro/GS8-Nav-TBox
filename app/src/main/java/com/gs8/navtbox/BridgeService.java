@@ -196,7 +196,8 @@ public class BridgeService extends Service {
     private static final long  WATCH_MS     = 4000;  // период watchdog
     private static final long  STATUS_DEAD_MS = 20000; // GnssStatus не приходил -> HAL завис
     private static final long  KICK_GAP_MS  = 90000; // не пинать GNSS чаще
-    private static final long  COLD_KICK_MS  = 180000; // холодный старт без фикса: кик совсем редко
+    private static final long  COLD_KICK_MS  = 300000; // холодный старт без фикса: после одного форса ждём 5 мин, потом кик редко
+    private static final long  COLD_FORCE_MS = 20000;  // через столько после старта GNSS один раз просим время и XTRA (без переподписки)
     private static final long  HEAL_MS       = 10000; // нет пакетов дольше -> пересоздать приёмник
     private static final long  REBIND_GAP_MS = 8000;  // не пересоздавать приёмник чаще
     private static final float STOP_DIST_M  = 2.0f;  // смещение между фиксами меньше -> стоим
@@ -215,6 +216,7 @@ public class BridgeService extends Service {
     public static volatile boolean MOCK_ACTIVE = false, MOCK_DENIED = false;
     public static volatile String  MOCK_ERR = "", REASON = "—", PEER = "";
     public static volatile int     SRC_SENT = 0, SINK_RECV = 0;
+    public static volatile int     HB_SENT = 0;        // служебные пакеты GS1 (heartbeat ГУ), уходят и без фикса
     public static volatile int     SINK_REBINDS = 0;  // пересозданий приёмника (самолечение)
     public static volatile int     CAR_SATS = -1, CAR_VIEW = -1, OWN_VIEW = 0, OWN_USED = 0;
     public static volatile float   CAR_ACC = -1f, OWN_CN0 = 0f;
@@ -306,6 +308,8 @@ public class BridgeService extends Service {
     private float mTurnRate = 0f;   // град/с, оценка по двум последним фиксам
     private int mUpCnt = 0, mDownCnt = 0;
     private long mLastSendMs = 0;
+    private int mWatchTick = 0;
+    private long mGnssStartRt = 0; private boolean mColdFirstStatusLogged, mColdFirstFixLogged;
     private volatile long mLastOwnFixRtMs = 0;  // когда свой приёмник последний раз дал фикс
     private long mLastKickRtMs = 0;
     private float mOwnAcc = -1f;                 // точность своего фикса
@@ -475,6 +479,10 @@ public class BridgeService extends Service {
             try { noteGpsFix(loc); } catch (Throwable ignore) {}
             mLastOwnFixRtMs = SystemClock.elapsedRealtime();
             OWN_FIX_RT = mLastOwnFixRtMs;
+            if (!mColdFirstFixLogged) {
+                mColdFirstFixLogged = true;
+                Log.i(TAG, "coldstart: первый фикс через " + (mLastOwnFixRtMs - mGnssStartRt) / 1000 + " с после старта GNSS (с загрузки " + mLastOwnFixRtMs / 1000 + " с), перезапусков " + GNSS_KICKS + ", в фиксе " + OWN_USED + " из " + OWN_VIEW);
+            }
             mOwnAcc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
             if (mBoxFeed && MOCK_ACTIVE && mProviderAdded) {   // FULLHYB: свой фикс бокса + скорость машины -> во все mock-провайдеры
                 try {
@@ -506,6 +514,10 @@ public class BridgeService extends Service {
             }
             OWN_VIEW = view; OWN_USED = used; OWN_CN0 = mx;
             OWN_STATUS_RT = SystemClock.elapsedRealtime();
+            if (!mColdFirstStatusLogged && view > 0) {
+                mColdFirstStatusLogged = true;
+                Log.i(TAG, "coldstart: первые спутники через " + (OWN_STATUS_RT - mGnssStartRt) / 1000 + " с после старта GNSS (с загрузки " + OWN_STATUS_RT / 1000 + " с), видно " + view + ", CN0 макс " + (int) mx);
+            }
         }
     };
 
@@ -518,6 +530,9 @@ public class BridgeService extends Service {
             mLm.registerGnssStatusCallback(mGnss, mH);
             mGnssOn = true;
             mLastKickRtMs = SystemClock.elapsedRealtime();   // холодному старту даём сойтись, не дёргаем
+            mGnssStartRt = mLastKickRtMs; mColdFirstStatusLogged = false; mColdFirstFixLogged = false;
+            Log.i(TAG, "coldstart: GNSS запущен, с загрузки " + mLastKickRtMs / 1000 + " с");
+            mH.postDelayed(new Runnable() { public void run() { forceGnssAssist("после старта"); } }, COLD_FORCE_MS);
             if (!mWatchOn) { mWatchOn = true; mH.postDelayed(mGnssWatch, WATCH_MS); }
         } catch (Exception e) { Log.w(TAG, "gnss: " + e); }
     }
@@ -549,7 +564,10 @@ public class BridgeService extends Service {
                     WD_ACTION = "GPS выключен в настройках локации — перезапуск бесполезен";
                 }
             }
-            if (SRC_ON) sendGnssState(now);
+            if (SRC_ON) {
+                if ((mWatchTick++ & 3) == 0) autoDetectPeerFromGateway();   // шлюз перепроверяем каждые ~16 с (чтение DHCP-данных из памяти, радио не трогает): бокс мог сменить подсеть
+                sendGnssState(now);
+            }
         } catch (Exception ignore) {}
         if (mWatchOn) mH.postDelayed(this, WATCH_MS);
     }};
@@ -578,6 +596,20 @@ public class BridgeService extends Service {
         WD_EXTRA = x.toString().trim();
     }
 
+    /** Один раз просим систему подать время и XTRA, подписку не трогаем (сбивала бы поиск спутников). Без root. */
+    private void forceGnssAssist(String why) {
+        if (!mGnssOn || mLastOwnFixRtMs != 0) return;
+        StringBuilder x = new StringBuilder();
+        for (String cmd : new String[]{"force_time_injection", "force_xtra_injection"}) {
+            try { x.append(cmd.replace("force_", "").replace("_injection", "")).append(mLm.sendExtraCommand(LocationManager.GPS_PROVIDER, cmd, null) ? " ок " : " отказ "); }
+            catch (SecurityException e) { x.append(cmd.replace("force_", "").replace("_injection", "")).append(" нет прав "); }
+            catch (Exception e) { x.append(cmd.replace("force_", "").replace("_injection", "")).append(" ошибка "); }
+        }
+        WD_EXTRA = x.toString().trim();
+        WD_ACTION = "форс времени/XTRA (" + why + "), дальше ждём";
+        Log.i(TAG, "coldstart: форс времени/XTRA (" + why + "): " + WD_EXTRA);
+    }
+
     /** Кнопка «Перезапустить GNSS» (на этом устройстве). Безопасно: только переподписка и запрос времени. */
     public static boolean forceGnssNow() {
         final BridgeService b = INSTANCE;
@@ -589,7 +621,7 @@ public class BridgeService extends Service {
     /** ГУ -> бокс: служебный пакет с состоянием GNSS; идёт и без фикса, когда пакеты GB2 не уходят. */
     private void sendGnssState(long now) {
         long fixAge = mLastOwnFixRtMs == 0 ? -1 : (now - mLastOwnFixRtMs) / 1000;
-        sendRaw(String.format(Locale.US, "GS1,%d,%d,%d,%d,%d", OWN_USED, OWN_VIEW, fixAge, GNSS_KICKS, GPS_PROV_ON ? 1 : 0));
+        if (sendRaw(String.format(Locale.US, "GS1,%d,%d,%d,%d,%d", OWN_USED, OWN_VIEW, fixAge, GNSS_KICKS, GPS_PROV_ON ? 1 : 0))) HB_SENT++;
     }
 
     /** Секунд без своего фикса, -1 если фикса ещё не было. */
