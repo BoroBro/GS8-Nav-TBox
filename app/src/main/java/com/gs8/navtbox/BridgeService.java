@@ -178,6 +178,7 @@ public class BridgeService extends Service {
     public static volatile boolean TTS_LIM = false, TTS_OVER = false;
     public static volatile int TTS_MARGIN = 0, TTS_OVER_GAP = 20;
     public static final String K_TTS_CAM = "tts_cam_only", K_TTS_CAM_WIN = "tts_cam_win";
+    public static final String K_TTS_CAM_W30 = "tts_cam_w30", K_TTS_CAM_W50 = "tts_cam_w50", K_TTS_CAM_W70 = "tts_cam_w70", K_TTS_CAM_REACH = "tts_cam_reach_s";
     public static volatile boolean TTS_CAM = false;
     public static volatile int TTS_CAM_WIN = 500;
     public static volatile int BNAV_CAM = -1;          // дистанция до камеры из карточки Yango (бокс прислал в NV1), м; -1 — карточки нет
@@ -457,6 +458,10 @@ public class BridgeService extends Service {
         TTS_LIM = mPrefs.getBoolean(K_TTS_LIM, false); TTS_OVER = mPrefs.getBoolean(K_TTS_OVER, false);
         TTS_CAM = mPrefs.getBoolean(K_TTS_CAM, false);
         TTS_CAM_WIN = mPrefs.getInt(K_TTS_CAM_WIN, 500);
+        TtsAnnouncer.camW30 = Math.max(50, Math.min(500, mPrefs.getInt(K_TTS_CAM_W30, 120)));
+        TtsAnnouncer.camW50 = Math.max(50, Math.min(500, mPrefs.getInt(K_TTS_CAM_W50, 200)));
+        TtsAnnouncer.camW70 = Math.max(50, Math.min(800, mPrefs.getInt(K_TTS_CAM_W70, 300)));
+        TtsAnnouncer.camReachS = Math.max(0, Math.min(15, mPrefs.getInt(K_TTS_CAM_REACH, 5)));
         TTS_MARGIN = Math.max(0, Math.min(30, mPrefs.getInt(K_TTS_MARGIN, 0)));
         TTS_OVER_GAP = Math.max(5, Math.min(60, mPrefs.getInt(K_TTS_OVER_GAP, 20)));
         TtsAnnouncer.leadM = Math.max(80, Math.min(1000, mPrefs.getInt(K_TTS_LEAD, 300)));

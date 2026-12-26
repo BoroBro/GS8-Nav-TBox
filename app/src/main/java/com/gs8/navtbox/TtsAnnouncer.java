@@ -235,9 +235,12 @@ public class TtsAnnouncer {
      */
     /** Окно зоны камеры, м: за сколько до камеры следим за превышением. Зависит от лимита, при лимите 80+ и скорости выше 80 берём hiWindow;
      *  не меньше пути за 5 с на текущей скорости. */
+    /** Тонкие настройки окон зоны камеры (расширенные): лимит до 30 / 40–50 / 60–70, м; запас по времени, с. */
+    public static volatile int camW30 = 120, camW50 = 200, camW70 = 300, camReachS = 5;
+
     static int camWindow(int lim, float kmh, int hiWindow) {
-        int base = (lim >= 80 && kmh > 80) ? hiWindow : lim >= 60 ? 300 : lim >= 40 ? 200 : 120;
-        int reach = kmh > 0 ? (int) (kmh / 3.6f * 5f) : 0;
+        int base = (lim >= 80 && kmh > 80) ? hiWindow : lim >= 60 ? camW70 : lim >= 40 ? camW50 : camW30;
+        int reach = kmh > 0 ? (int) (kmh / 3.6f * camReachS) : 0;
         return Math.max(base, reach);
     }
 

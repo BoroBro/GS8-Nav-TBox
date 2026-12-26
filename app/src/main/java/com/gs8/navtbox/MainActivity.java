@@ -590,6 +590,20 @@ public class MainActivity extends Activity {
         return v;
     }
     /** Последняя добавленная в группу строка видна только в расширенном режиме. */
+    /** Строка-степпер целой настройки зоны камеры (расширенная, зависит от «Только в зоне камер»); значение применяется сразу через loadPrefs(). */
+    private void camStepper(LinearLayout g, String title, String sub, final String key, final int def, final int min, final int max, final int step, final String unit) {
+        final Ui.Stepper st = ui.stepper(mPrefs.getInt(key, def) + " " + unit, null, null);
+        ui.row(g, title, sub, stepperView(st.view, new Runnable() { public void run() {
+            int c = Math.max(min, mPrefs.getInt(key, def) - step);
+            mPrefs.edit().putInt(key, c).apply(); apply(); st.value.setText(c + " " + unit);
+        }}, new Runnable() { public void run() {
+            int c = Math.min(max, mPrefs.getInt(key, def) + step);
+            mPrefs.edit().putInt(key, c).apply(); apply(); st.value.setText(c + " " + unit);
+        }}));
+        markDep(g, BridgeService.K_TTS_CAM);
+        advRow(g);
+    }
+
     private void advRow(LinearLayout g) { View r = g.getChildAt(g.getChildCount() - 1); mAdvViews.add(r); markAdv(r); }
     /** Метка «Расширенная» под названием строки (строка = hbox, слева vbox: название, подпись, условия). */
     private void markAdv(View row) {
@@ -869,6 +883,11 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putInt(BridgeService.K_TTS_CAM_WIN, winv[v]).apply(); BridgeService.TTS_CAM_WIN = winv[v];
                 }}));
             markDep(g, BridgeService.K_TTS_CAM_WIN);
+            advRow(g);
+            camStepper(g, "Окно камеры при лимите 20–30", "м до камеры", BridgeService.K_TTS_CAM_W30, 120, 50, 500, 10, "м");
+            camStepper(g, "Окно камеры при лимите 40–50", "м до камеры", BridgeService.K_TTS_CAM_W50, 200, 50, 500, 10, "м");
+            camStepper(g, "Окно камеры при лимите 60–70", "м до камеры", BridgeService.K_TTS_CAM_W70, 300, 50, 800, 10, "м");
+            camStepper(g, "Запас времени до камеры", "с; окно не меньше пути за это время на текущей скорости", BridgeService.K_TTS_CAM_REACH, 5, 0, 15, 1, "с");
             mGuLock.add(g);
             left.addView(g); gap(left);
 

@@ -23,7 +23,7 @@ public final class RemoteCfg {
     private RemoteCfg() {}
     private static final String TAG = "NavTBox.Cfg";
     public static final int PORT = 50510;
-    public static final int SCHEMA = 9;   // 9: + tts_cam_only, tts_cam_win. 8: + tts_lim_on, tts_over_on, tts_over_margin, tts_over_gap_s. 7: + tts_lead_m. 6: + x_snapofs. 5: + x_fastscan. 4: + x_snapmove. 3: + x_snapdn. 2: + x_near1m, x_icmspd. Менять при каждом изменении CfgSchema.ALL
+    public static final int SCHEMA = 9;   // 9: + tts_cam_only, tts_cam_win, tts_cam_w30/w50/w70, tts_cam_reach_s. 8: + tts_lim_on, tts_over_on, tts_over_margin, tts_over_gap_s. 7: + tts_lead_m. 6: + x_snapofs. 5: + x_fastscan. 4: + x_snapmove. 3: + x_snapdn. 2: + x_near1m, x_icmspd. Менять при каждом изменении CfgSchema.ALL
 
     public static final String K_REMOTE_ON = "cfg_remote_on";   // ГУ: режим «Управление с бокса»
     public static final String K_BOX_USE = "cfg_box_use";       // бокс: канал к ГУ включён (после первого открытия панели «ГУ»)
