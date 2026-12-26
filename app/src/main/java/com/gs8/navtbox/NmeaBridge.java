@@ -10,8 +10,8 @@ import java.util.Locale;
  * Экспериментальный мост «GPS ГУ → x7_gps» на боксе (только отправитель, v3.23).
  * NavTBox шлёт раз в секунду UDP-строку на 127.0.0.1:50506:
  *   lat,lon,speed_ms,bearing_deg,acc_m,sats,utc_ms
- * Демон gpsbridge (root, ставится отдельно и вручную) превращает её в NMEA GGA+RMC в /dev/socket/x7_gps.
- * Само приложение ничего не пишет в систему и root не использует. Пока демона нет, датаграммы просто уходят в пустоту.
+ * Два пути: (1) без root, по умолчанию: приложение само пишет NMEA в @x7_gps (NmeaDirect); (2) если на боксе стоит необязательный root-демон gpsbridge
+ * (держит UDP 50506), фикс уходит ему, он главный и пишет ровным 1 Гц. Автоопределение по занятому порту. Приложение root не использует.
  * Схема: docs/nmea-bridge.md.
  */
 public final class NmeaBridge {
@@ -67,6 +67,15 @@ public final class NmeaBridge {
         return String.format(Locale.US, "%.6f,%.6f,%.2f,%.1f,%.1f,%d,%d", lat, lon, Math.max(0f, speedMs), bearing, accM, sats, utcMs);
     }
 
+    /** Позиция через dtSec секунд движения с постоянной скоростью вдоль курса (плоская модель, для dt до нескольких секунд). */
+    public static double[] extrapolate(double lat, double lon, float speedMs, float bearing, double dtSec) {
+        if (!(speedMs > 0.5f) || !(dtSec > 0)) return new double[]{lat, lon};
+        double d = speedMs * Math.min(dtSec, 3.0), br = Math.toRadians(bearing);
+        double dLat = d * Math.cos(br) / 111320.0;
+        double dLon = d * Math.sin(br) / (111320.0 * Math.max(0.01, Math.cos(Math.toRadians(lat))));
+        return new double[]{lat + dLat, lon + dLon};
+    }
+
     /** Пара GGA+RMC по тому же правилу, что в демоне gpsbridge.c (build_nmea). */
     public static String buildNmea(double lat, double lon, float speedMs, float bearing, float accM, int sats, long utcMs) {
         java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), Locale.US);
@@ -119,13 +128,13 @@ public final class NmeaBridge {
         if (DIRECT && !daemonPresent(nowRt)) {
             // демона нет: пишем в @x7_gps сами, без root
             if (mDirect == null) mDirect = new NmeaDirect();
-            mDirect.write(buildNmea(lat, lon, speedMs, bearing, accM, sats, nowUtcMs - ageMs), nowRt);
+            mDirect.update(lat, lon, speedMs, bearing, accM, sats, nowRt, ageMs, nowUtcMs);
             sent++; lastSentRt = nowRt; lastLat = lat; lastLon = lon;
-            route = "напрямую (демона нет): " + NmeaDirect.state;
+            route = "напрямую в @x7_gps, без root (демона нет): " + NmeaDirect.state;
             state = "шлём фикс ГУ напрямую в @x7_gps";
             return true;
         }
-        route = mDaemon ? "через демон gpsbridge (UDP)" : "через UDP (прямая запись выключена)";
+        route = mDaemon ? "через root-демон gpsbridge (UDP, он главный)" : "через UDP (прямая запись выключена)";
         try {
             if (mSock == null) { mSock = new DatagramSocket(); mAddr = InetAddress.getByName("127.0.0.1"); }
             byte[] b = format(lat, lon, speedMs, bearing, accM, sats, nowUtcMs - ageMs).getBytes(StandardCharsets.US_ASCII);
