@@ -59,7 +59,7 @@
 
 | Родитель | Зависимые |
 |---|---|
-| tts_on | tts_channel, tts_lead_m, tts_lim_on, tts_over_on |
+| tts_on | tts_lead_m |
 | tts_over_on | tts_over_margin, tts_over_gap_s, tts_cam_only |
 | tts_cam_only | tts_cam_win, tts_cam_w30, tts_cam_w50, tts_cam_w70, tts_cam_reach_s |
 | near_on | hud_dist_ofs, near_thr_m, near_zero_hold_s, near_coef_pct, x_near1m, x_snapdn |
@@ -85,3 +85,5 @@
 Источник координат на боксе (`loc_out`) теперь в обычных настройках, группа «Координаты», строка «Откуда навигатор берёт координаты». Режим x7_gps требует root и демон gpsbridge; без демона навигатор остаётся без координат машины, поэтому по умолчанию «Авто» (mock, root не нужен).
 
 3.35: `nmea_direct` (бокс, `LOCAL`): прямая запись в @x7_gps без демона, по умолчанию включена, действует только когда мост нужен (`loc_out`=x7_gps или `nmea_bridge`). Экран: вкладка отладки (расширенные), группа «Мост NMEA».
+
+3.46: озвучка лимита/превышения/зоны камер не зависит от «Голосовые подсказки поворотов» (tts_on): их можно включать по отдельности. Канал озвучки (tts_channel) общий и всегда доступен.

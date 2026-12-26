@@ -34,10 +34,10 @@ public final class CfgSchema {
     public static final Def[] ALL = new Def[]{
         new Def(BridgeService.K_HUD, G_HUD, "Показывать манёвры на HUD", "Вывод на приборную панель", B, 0, 0, 0, null, null, null, "0", true),
         new Def(BridgeService.K_TTS, G_HUD, "Голосовые подсказки поворотов", null, B, 0, 0, 0, null, null, null, "0", false),
-        new Def(BridgeService.K_TTS_CH, G_HUD, "Канал озвучки", "Навигация ГУ (GIS) — отдельная громкость навигации", E, 0, 0, 0, null,
-            new String[]{"MEDIA", "GIS", "GIS11"}, new String[]{"Медиа", "Навигация ГУ", "Навигация (поток 11)"}, "GIS", false),
         new Def(BridgeService.K_TTS_LEAD, G_HUD, "За сколько до манёвра говорить", "Первая фраза «Через N метров…»; при запасе больше 150 м ещё раз на 80 м", I, 0, 0, 0,
             new int[]{100, 150, 200, 300, 500, 700, 1000}, null, new String[]{"100 м", "150 м", "200 м", "300 м", "500 м", "700 м", "1 км"}, "300", false),
+        new Def(BridgeService.K_TTS_CH, G_HUD, "Канал озвучки", "Навигация ГУ (GIS) — отдельная громкость навигации", E, 0, 0, 0, null,
+            new String[]{"MEDIA", "GIS", "GIS11"}, new String[]{"Медиа", "Навигация ГУ", "Навигация (поток 11)"}, "GIS", false),
         new Def(BridgeService.K_FINISH_HOLD_S, G_HUD, "Сколько держать «Вы прибыли»", null, I, 0, 0, 0,
             new int[]{0, 3, 5, 7, 10, 15}, null, new String[]{"Нет", "3 с", "5 с", "7 с", "10 с", "15 с"}, "7", false),
         new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
@@ -74,10 +74,7 @@ public final class CfgSchema {
      * Используется и на ГУ, и на боксе (панель «ГУ»), чтобы правило было одно. Родитель обязан быть булевым ключом.
      */
     public static final String[][] DEPS = {
-        {BridgeService.K_TTS_CH, BridgeService.K_TTS},
         {BridgeService.K_TTS_LEAD, BridgeService.K_TTS},
-        {BridgeService.K_TTS_LIM, BridgeService.K_TTS},
-        {BridgeService.K_TTS_OVER, BridgeService.K_TTS},
         {BridgeService.K_TTS_CAM, BridgeService.K_TTS_OVER},
         {BridgeService.K_TTS_CAM_WIN, BridgeService.K_TTS_CAM},
         {BridgeService.K_TTS_CAM_W30, BridgeService.K_TTS_CAM},

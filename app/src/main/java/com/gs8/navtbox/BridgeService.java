@@ -1504,7 +1504,7 @@ public class BridgeService extends Service {
                     }
                 }
             }
-            if (TTS_ON && mTts != null && (TTS_LIM || TTS_OVER)) {
+            if (mTts != null && (TTS_LIM || TTS_OVER)) {   // лимит/превышение не зависят от озвучки поворотов
                 long nowL = SystemClock.elapsedRealtime();
                 int lim = (BNAV_LIM_MS != 0 && nowL - BNAV_LIM_MS < 8000) ? BNAV_LIM : 0;
                 float kmh = -1f;

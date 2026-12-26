@@ -800,16 +800,6 @@ public class MainActivity extends Activity {
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_HUD, false), new Ui.BoolCb() { public boolean on(boolean v) { return setHud(v); }}));
             ui.row(g, "Голосовые подсказки поворотов", null,
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS, false), new Ui.BoolCb() { public boolean on(boolean v) { boolean r = setTts(v); applyDeps(); return r; }}));
-            final String[] chv = {"MEDIA", "GIS", "GIS11"};
-            int ci = 1; String curC = mPrefs.getString(BridgeService.K_TTS_CH, "GIS");
-            for (int i = 0; i < chv.length; i++) if (chv[i].equals(curC)) ci = i;
-            ui.row(g, "Канал озвучки", "Навигация ГУ (GIS): отдельная громкость навигации; Медиа: громкость музыки", 
-                ui.segment(new String[]{"Медиа", "Навигация ГУ", "Нав. (поток 11)"}, ci, new Ui.IntCb() { public void on(int v) {
-                    if (cfgLocked()) return;
-                    mPrefs.edit().putString(BridgeService.K_TTS_CH, chv[v]).apply();
-                    TtsAnnouncer.channel = chv[v];
-                }}));
-            markDep(g, BridgeService.K_TTS_CH);
             final int[] leadv = {100, 150, 200, 300, 500, 700, 1000};
             int li = 3; int curL = mPrefs.getInt(BridgeService.K_TTS_LEAD, 300);
             for (int i = 0; i < leadv.length; i++) if (leadv[i] == curL) li = i;
@@ -820,6 +810,15 @@ public class MainActivity extends Activity {
                     TtsAnnouncer.leadM = leadv[v];
                 }}));
             markDep(g, BridgeService.K_TTS_LEAD);
+            final String[] chv = {"MEDIA", "GIS", "GIS11"};
+            int ci = 1; String curC = mPrefs.getString(BridgeService.K_TTS_CH, "GIS");
+            for (int i = 0; i < chv.length; i++) if (chv[i].equals(curC)) ci = i;
+            ui.row(g, "Канал озвучки", "Навигация ГУ (GIS): отдельная громкость навигации; Медиа: громкость музыки", 
+                ui.segment(new String[]{"Медиа", "Навигация ГУ", "Нав. (поток 11)"}, ci, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putString(BridgeService.K_TTS_CH, chv[v]).apply();
+                    TtsAnnouncer.channel = chv[v];
+                }}));
             ui.row(g, "Озвучить пример", "Проверка голоса и канала: скажет фразу сразу, тумблер не нужен", null,
                 ui.button("Озвучить", false, new Runnable() { public void run() { toast(TtsAnnouncer.speakTest()); }}));
             final int[] hold = {0, 3, 5, 7, 10, 15};
@@ -845,11 +844,9 @@ public class MainActivity extends Activity {
             ui.row(g, "Озвучивать лимит скорости", "Говорит «Лимит 60 км/ч» при смене знака на карте Yango",
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_LIM, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_TTS_LIM, v).apply(); BridgeService.TTS_LIM = v; apply(); applyDeps(); return true; }}));
-            markDep(g, BridgeService.K_TTS_LIM);
             ui.row(g, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»",
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_OVER, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_TTS_OVER, v).apply(); BridgeService.TTS_OVER = v; apply(); applyDeps(); return true; }}));
-            markDep(g, BridgeService.K_TTS_OVER);
             final Ui.Stepper ms = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) + " км/ч", null, null);
             ui.row(g, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", stepperView(ms.view, new Runnable() { public void run() {
                 int c = Math.max(0, mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) - 1);
