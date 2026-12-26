@@ -233,7 +233,16 @@ public class TtsAnnouncer {
      * Озвучка лимита (при смене знака, он должен продержаться 1,5 с) и превышения (скорость > лимит + допуск, не чаще gapS).
      * lim = 0 — знака нет; kmh < 0 — скорости нет. Манёвр не прерываем: фразы лимита идут в очередь и пропускаются, если манёвр говорили <3 с назад.
      */
-    public void announceLimit(int lim, float kmh, boolean limOn, boolean overOn, int margin, int gapS) {
+    /** Окно зоны камеры, м: за сколько до камеры следим за превышением. Зависит от лимита, при лимите 80+ и скорости выше 80 берём hiWindow;
+     *  не меньше пути за 5 с на текущей скорости. */
+    static int camWindow(int lim, float kmh, int hiWindow) {
+        int base = (lim >= 80 && kmh > 80) ? hiWindow : lim >= 60 ? 300 : lim >= 40 ? 200 : 120;
+        int reach = kmh > 0 ? (int) (kmh / 3.6f * 5f) : 0;
+        return Math.max(base, reach);
+    }
+
+    public void announceLimit(int lim, float kmh, boolean limOn, boolean overOn, int margin, int gapS,
+                              boolean camOnly, int camDist, int camHiWindow) {
         if (!ready || tts == null) return;
         long now = System.currentTimeMillis();
         if (lim <= 0) { limCand = 0; if (absentSince == 0) absentSince = now; if (limSpoken != 0 && now - absentSince > 20000) limSpoken = 0; return; }
@@ -242,7 +251,8 @@ public class TtsAnnouncer {
         if (now - limCandSince < 1500) return;
         if (now - lastSpokeMs < 3000) return;
         boolean newLim = lim != limSpoken;
-        if (overOn && kmh >= 0 && kmh > lim + margin && now - lastOverMs >= gapS * 1000L && speakable(lim)) {
+        boolean inZone = !camOnly || (camDist >= 0 && camDist <= camWindow(lim, kmh, camHiWindow));
+        if (overOn && inZone && kmh >= 0 && kmh > lim + margin && now - lastOverMs >= gapS * 1000L && speakable(lim)) {
             lastOverMs = now; limSpoken = lim; lastSpokeMs = now;
             say("Внимание. Снизьте скорость. Лимит " + lim + " км/ч", "over-", false);
         } else if (limOn && newLim && speakable(lim)) {

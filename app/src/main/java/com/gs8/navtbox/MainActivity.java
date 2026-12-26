@@ -856,6 +856,19 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putInt(BridgeService.K_TTS_OVER_GAP, gapv[v]).apply(); BridgeService.TTS_OVER_GAP = gapv[v];
                 }}));
             markDep(g, BridgeService.K_TTS_OVER_GAP);
+            ui.row(g, "Превышение только в зоне камер", "Вне камер превышение молчит; зона — пока Yango показывает «Камера контроля скорости»",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_CAM, false), new Ui.BoolCb() { public boolean on(boolean v) {
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_CAM, v).apply(); BridgeService.TTS_CAM = v; apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_CAM);
+            final int[] winv = {300, 500, 700};
+            int wi = 1; int curW = mPrefs.getInt(BridgeService.K_TTS_CAM_WIN, 500);
+            for (int i = 0; i < winv.length; i++) if (winv[i] == curW) wi = i;
+            ui.row(g, "Окно зоны камеры для лимитов 80+", "За сколько метров до камеры следить при лимите 80 и скорости выше 80; для 60–70: 300 м, 40–50: 200 м, 20–30: 120 м",
+                ui.segment(new String[]{"300 м", "500 м", "700 м"}, wi, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putInt(BridgeService.K_TTS_CAM_WIN, winv[v]).apply(); BridgeService.TTS_CAM_WIN = winv[v];
+                }}));
+            markDep(g, BridgeService.K_TTS_CAM_WIN);
             mGuLock.add(g);
             left.addView(g); gap(left);
 

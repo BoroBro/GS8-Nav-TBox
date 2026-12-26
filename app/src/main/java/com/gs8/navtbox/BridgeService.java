@@ -177,6 +177,11 @@ public class BridgeService extends Service {
     public static final String K_TTS_LIM = "tts_lim_on", K_TTS_OVER = "tts_over_on", K_TTS_MARGIN = "tts_over_margin", K_TTS_OVER_GAP = "tts_over_gap_s";
     public static volatile boolean TTS_LIM = false, TTS_OVER = false;
     public static volatile int TTS_MARGIN = 0, TTS_OVER_GAP = 20;
+    public static final String K_TTS_CAM = "tts_cam_only", K_TTS_CAM_WIN = "tts_cam_win";
+    public static volatile boolean TTS_CAM = false;
+    public static volatile int TTS_CAM_WIN = 500;
+    public static volatile int BNAV_CAM = -1;          // дистанция до камеры из карточки Yango (бокс прислал в NV1), м; -1 — карточки нет
+    public static volatile long BNAV_CAM_MS = 0;
     public static volatile int BNAV_LIM = 0;           // лимит скорости с экрана Yango (бокс прислал в NV1), км/ч; 0 — нет
     public static volatile long BNAV_LIM_MS = 0;
     /** Нужно ли читать знак лимита с экрана Yango: локально включена озвучка лимита/превышения, либо с бокса так настроен ГУ. */
@@ -450,6 +455,8 @@ public class BridgeService extends Service {
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
         TTS_LIM = mPrefs.getBoolean(K_TTS_LIM, false); TTS_OVER = mPrefs.getBoolean(K_TTS_OVER, false);
+        TTS_CAM = mPrefs.getBoolean(K_TTS_CAM, false);
+        TTS_CAM_WIN = mPrefs.getInt(K_TTS_CAM_WIN, 500);
         TTS_MARGIN = Math.max(0, Math.min(30, mPrefs.getInt(K_TTS_MARGIN, 0)));
         TTS_OVER_GAP = Math.max(5, Math.min(60, mPrefs.getInt(K_TTS_OVER_GAP, 20)));
         TtsAnnouncer.leadM = Math.max(80, Math.min(1000, mPrefs.getInt(K_TTS_LEAD, 300)));
@@ -1496,9 +1503,10 @@ public class BridgeService extends Service {
                 long nowL = SystemClock.elapsedRealtime();
                 int lim = (BNAV_LIM_MS != 0 && nowL - BNAV_LIM_MS < 8000) ? BNAV_LIM : 0;
                 float kmh = -1f;
-                if (CanBridge.speedKmh >= 0 && (nowL - CanBridge.speedMs) < 1500) kmh = CanBridge.clusterKmh(CanBridge.speedKmh);
+                if (CanBridge.speedKmh >= 0 && (nowL - CanBridge.speedMs) < 1500) kmh = CanBridge.speedKmh;   // реальная скорость, без формулы приборки
                 else if (BNAV_SPD >= 0f && BNAV_MS != 0 && nowL - BNAV_MS < 4000) kmh = BNAV_SPD * 3.6f;
-                mTts.announceLimit(lim, kmh, TTS_LIM, TTS_OVER, TTS_MARGIN, TTS_OVER_GAP);
+                int cam = (BNAV_CAM_MS != 0 && nowL - BNAV_CAM_MS < 4000) ? BNAV_CAM : -1;
+                mTts.announceLimit(lim, kmh, TTS_LIM, TTS_OVER, TTS_MARGIN, TTS_OVER_GAP, TTS_CAM, cam, TTS_CAM_WIN);
             }
         } catch (Exception ignore) {}
         if (mDiagTickN % 25 == 0 && DEBUG_ON) {   // автоотключение отладки по таймеру работает и при закрытом окне
@@ -1778,8 +1786,12 @@ public class BridgeService extends Service {
             logManeuverIfChanged(m);
             int dest = NavParsers.parseDistance(m.remaining);
             int lim = ScreenNavReader.limitKmh();
-            String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d,%.1f,%d",
-                    m.tbt, m.distMeters, dest, m.navigating ? 1 : 0, CAR_SPD > 0 ? CAR_SPD : 0f, lim);
+            int cam = -1;   // карточка «Камера контроля скорости» в уведомлении Yango: дистанция до камеры
+            NavParsers.NavManeuver nt = NavNotificationListener.last;
+            if (nt != null && NavNotificationListener.lastMs != 0 && System.currentTimeMillis() - NavNotificationListener.lastMs < 4000
+                    && nt.maneuverText != null && nt.maneuverText.toLowerCase(Locale.ROOT).contains("камер")) cam = nt.distMeters;
+            String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d,%.1f,%d,%d",
+                    m.tbt, m.distMeters, dest, m.navigating ? 1 : 0, CAR_SPD > 0 ? CAR_SPD : 0f, lim, cam);
             byte[] data = msg.getBytes("UTF-8");
             DatagramSocket s = new DatagramSocket();
             s.setBroadcast(true);
@@ -1827,6 +1839,8 @@ public class BridgeService extends Service {
                                 BNAV_MS   = SystemClock.elapsedRealtime();
                                 int lim = (f.length > 6) ? Integer.parseInt(f[6].trim()) : 0;
                                 BNAV_LIM = lim; if (lim > 0) BNAV_LIM_MS = BNAV_MS;
+                                int cam = (f.length > 7) ? Integer.parseInt(f[7].trim()) : -1;
+                                BNAV_CAM = cam; if (cam >= 0) BNAV_CAM_MS = BNAV_MS;
                                 BNAV_RX_CNT++;
                             } else {
                                 BNAV_MS = 0;   // ведение кончилось -> дадим HUD погаснуть
