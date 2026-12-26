@@ -172,6 +172,7 @@ public class BridgeService extends Service {
     public static volatile boolean DEBUG_ON = false;
     public static final String K_HUD     = "hud_out";          // вывод манёвров на HUD (ГУ)
     public static final String K_TTS     = "tts_on";           // озвучка манёвров (сторона ГУ)
+    public static final String K_TTS_LEAD = "tts_lead_m";      // за сколько метров до манёвра говорить
     public static final String K_TTS_CH  = "tts_channel";      // канал озвучки: MEDIA / NAV / ACC
     public static final String K_NEAR_ZERO_S = "near_zero_hold_s"; // сколько держать «0 м» после манёвра, сек
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
@@ -437,6 +438,7 @@ public class BridgeService extends Service {
         TTS_ON        = mPrefs.getBoolean(K_TTS, false);
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
+        TtsAnnouncer.leadM = Math.max(80, Math.min(1000, mPrefs.getInt(K_TTS_LEAD, 300)));
         FINISH_HOLD_S = mPrefs.getInt(K_FINISH_HOLD_S, 7);
         NEAR_ZERO_S = Math.max(1, Math.min(15, mPrefs.getInt(K_NEAR_ZERO_S, 5)));
         Dbg.enabled   = DEBUG_ON;

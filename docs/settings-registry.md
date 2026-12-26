@@ -16,7 +16,7 @@
 
 Диапазоны и умолчания на экране ГУ и в `CfgSchema` должны совпадать (тест проверяет только, что умолчание укладывается в диапазон).
 
-## Таблица (SCHEMA 5)
+## Таблица (SCHEMA 7)
 
 Управляются с бокса (`CfgSchema.ALL`):
 
@@ -25,6 +25,7 @@
 | Манёвры на HUD | Показывать манёвры на HUD (с подтверждением) | hud_out |
 | | Голосовые подсказки | tts_on |
 | | Канал озвучки | tts_channel |
+| | За сколько до манёвра говорить (3.43, SCHEMA 7) | tts_lead_m |
 | | Сколько держать «Вы прибыли» | finish_hold_s |
 | | Откуда брать скорость | speed_source |
 | | Скорость в навигаторе как на приборке (бывш. «Скорость наружу…»; SCHEMA 2; в 3.32 перенесена из ближнего режима, от него не зависит) | x_icmspd |
@@ -51,7 +52,7 @@
 
 | Родитель | Зависимые |
 |---|---|
-| tts_on | tts_channel |
+| tts_on | tts_channel, tts_lead_m |
 | near_on | hud_dist_ofs, near_thr_m, near_zero_hold_s, near_coef_pct, x_near1m, x_snapdn |
 | x_snapdn | x_snapmove, x_snapofs |
 | overlay_on | ovl_size, ovl_alpha, ovl_sats, ovl_coord |

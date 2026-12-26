@@ -796,6 +796,16 @@ public class MainActivity extends Activity {
                     TtsAnnouncer.channel = chv[v];
                 }}));
             markDep(g, BridgeService.K_TTS_CH);
+            final int[] leadv = {100, 150, 200, 300, 500, 700, 1000};
+            int li = 3; int curL = mPrefs.getInt(BridgeService.K_TTS_LEAD, 300);
+            for (int i = 0; i < leadv.length; i++) if (leadv[i] == curL) li = i;
+            ui.row(g, "За сколько до манёвра говорить", "Первая фраза «Через N метров…»; при запасе больше 150 м ещё раз на 80 м",
+                ui.segment(new String[]{"100 м", "150 м", "200 м", "300 м", "500 м", "700 м", "1 км"}, li, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putInt(BridgeService.K_TTS_LEAD, leadv[v]).apply();
+                    TtsAnnouncer.leadM = leadv[v];
+                }}));
+            markDep(g, BridgeService.K_TTS_LEAD);
             ui.row(g, "Озвучить пример", "Проверка голоса и канала: скажет фразу сразу, тумблер не нужен", null,
                 ui.button("Озвучить", false, new Runnable() { public void run() { toast(TtsAnnouncer.speakTest()); }}));
             final int[] hold = {0, 3, 5, 7, 10, 15};
@@ -1164,6 +1174,11 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_PERM);
+        // файл голоса Leah (Karta) на ГУ лежит на /sdcard: без права чтения встроенный движок не заговорит
+        if (android.os.Build.VERSION.SDK_INT < 33 && HudOut.hasMeter(this)
+                && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_PERM);
     }
 
     /** Применить режимы: поднять сервис (он сам прочитает настройки). */
