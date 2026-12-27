@@ -16,7 +16,7 @@
 
 Диапазоны и умолчания на экране ГУ и в `CfgSchema` должны совпадать (тест проверяет только, что умолчание укладывается в диапазон).
 
-## Таблица (SCHEMA 10)
+## Таблица (SCHEMA 11)
 
 Управляются с бокса (`CfgSchema.ALL`):
 
@@ -25,14 +25,14 @@
 | Манёвры на HUD | Показывать манёвры на HUD (с подтверждением) | hud_out |
 | | Голосовые подсказки | tts_on |
 | | Канал озвучки | tts_channel |
-| | Громкость озвучки, % (3.47, SCHEMA 10) | tts_vol |
-| | За сколько до манёвра говорить (3.43, SCHEMA 10) | tts_lead_m |
-| Озвучка лимита скорости (3.44, SCHEMA 10) | Озвучивать лимит скорости | tts_lim_on |
+| | Громкость озвучки, % (3.47, SCHEMA 11) | tts_vol |
+| | За сколько до манёвра говорить (3.43, SCHEMA 11) | tts_lead_m |
+| Озвучка лимита скорости (3.44, SCHEMA 11) | Озвучивать лимит скорости | tts_lim_on |
 | | Озвучивать превышение скорости | tts_over_on |
 | | Как предупреждать о превышении (3.47) | tts_alert |
 | | Допуск превышения, км/ч | tts_over_margin |
 | | Повторять не чаще, чем раз в | tts_over_gap_s |
-| | Превышение только в зоне камер (3.45, SCHEMA 10) | tts_cam_only |
+| | Превышение только в зоне камер (3.45, SCHEMA 11) | tts_cam_only |
 | | Окно зоны камеры для лимитов 80+ (расширенная) | tts_cam_win |
 | | Окна камеры при лимитах 20–30 / 40–50 / 60–70 и запас времени (расширенные) | tts_cam_w30, tts_cam_w50, tts_cam_w70, tts_cam_reach_s |
 | Манёвры на HUD | Сколько держать «Вы прибыли» | finish_hold_s |
@@ -61,7 +61,9 @@
 
 | Родитель | Зависимые |
 |---|---|
-| tts_on | tts_lead_m |
+| tts_on | tts_lead_m, tts_sel |
+| tts_sel | tts_m_uturn, tts_m_round, tts_m_sharp, tts_m_turn, tts_m_soft, tts_m_ahead, tts_m_finish, tts_m_fast |
+| tts_m_fast | tts_m_fast_kmh |
 | tts_over_on | tts_alert, tts_over_margin, tts_over_gap_s, tts_cam_only |
 | tts_cam_only | tts_cam_win, tts_cam_w30, tts_cam_w50, tts_cam_w70, tts_cam_reach_s |
 | near_on | hud_dist_ofs, near_thr_m, near_zero_hold_s, near_coef_pct, x_near1m, x_snapdn |

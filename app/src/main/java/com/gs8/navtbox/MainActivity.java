@@ -604,6 +604,14 @@ public class MainActivity extends Activity {
         advRow(g);
     }
 
+    /** Переключатель манёвра в озвучке: значение сохраняется и применяется через loadPrefs() (apply()). */
+    private void ttsToggle(LinearLayout g, String title, String sub, final String key, boolean def, String depKey) {
+        ui.row(g, title, sub, ui.toggle(mPrefs.getBoolean(key, def), new Ui.BoolCb() { public boolean on(boolean v) {
+            if (cfgLocked()) return false;
+            mPrefs.edit().putBoolean(key, v).apply(); apply(); applyDeps(); return true; }}));
+        markDep(g, key);
+    }
+
     private void advRow(LinearLayout g) { View r = g.getChildAt(g.getChildCount() - 1); mAdvViews.add(r); markAdv(r); }
     /** Метка «Расширенная» под названием строки (строка = hbox, слева vbox: название, подпись, условия). */
     private void markAdv(View row) {
@@ -803,13 +811,37 @@ public class MainActivity extends Activity {
             final int[] leadv = {100, 150, 200, 300, 500, 700, 1000};
             int li = 3; int curL = mPrefs.getInt(BridgeService.K_TTS_LEAD, 300);
             for (int i = 0; i < leadv.length; i++) if (leadv[i] == curL) li = i;
-            ui.row(g, "За сколько до манёвра говорить", "Первая фраза «Через N метров…»; при запасе больше 150 м ещё раз на 80 м",
+            ui.row(g, "За сколько до манёвра говорить", "Одна фраза «Через N метров…» на манёвр, без повторов",
                 ui.segment(new String[]{"100 м", "150 м", "200 м", "300 м", "500 м", "700 м", "1 км"}, li, new Ui.IntCb() { public void on(int v) {
                     if (cfgLocked()) return;
                     mPrefs.edit().putInt(BridgeService.K_TTS_LEAD, leadv[v]).apply();
                     TtsAnnouncer.leadM = leadv[v];
                 }}));
             markDep(g, BridgeService.K_TTS_LEAD);
+            ui.row(g, "Говорить только о выбранных манёврах", "Выключено — озвучиваются все манёвры",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_SEL, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    if (cfgLocked()) return false;
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_SEL, v).apply(); apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Развороты", null, BridgeService.K_TTS_M_UTURN, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Кольца", null, BridgeService.K_TTS_M_ROUND, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Резкие повороты", null, BridgeService.K_TTS_M_SHARP, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Повороты налево и направо", null, BridgeService.K_TTS_M_TURN, false, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Плавные повороты и перестроения", null, BridgeService.K_TTS_M_SOFT, false, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "«Прямо», съезды и развилки", "Yango часто так обозначает съезды", BridgeService.K_TTS_M_AHEAD, false, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "«Вы прибыли»", null, BridgeService.K_TTS_M_FINISH, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Любые повороты на скорости выше порога", "Чтобы успеть среагировать на ходу", BridgeService.K_TTS_M_FAST, true, BridgeService.K_TTS_SEL);
+            final Ui.Stepper fs = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_M_FASTKMH, 60) + " км/ч", null, null);
+            ui.row(g, "Порог скорости", "км/ч", stepperView(fs.view, new Runnable() { public void run() {
+                if (cfgLocked()) return;
+                int c = Math.max(30, mPrefs.getInt(BridgeService.K_TTS_M_FASTKMH, 60) - 10);
+                mPrefs.edit().putInt(BridgeService.K_TTS_M_FASTKMH, c).apply(); apply(); fs.value.setText(c + " км/ч");
+            }}, new Runnable() { public void run() {
+                if (cfgLocked()) return;
+                int c = Math.min(130, mPrefs.getInt(BridgeService.K_TTS_M_FASTKMH, 60) + 10);
+                mPrefs.edit().putInt(BridgeService.K_TTS_M_FASTKMH, c).apply(); apply(); fs.value.setText(c + " км/ч");
+            }}));
+            markDep(g, BridgeService.K_TTS_M_FASTKMH);
             final String[] chv = {"MEDIA", "GIS", "GIS11"};
             int ci = 1; String curC = mPrefs.getString(BridgeService.K_TTS_CH, "GIS");
             for (int i = 0; i < chv.length; i++) if (chv[i].equals(curC)) ci = i;

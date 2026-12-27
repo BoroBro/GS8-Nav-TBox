@@ -37,6 +37,34 @@ public class TtsAnnouncer {
     public static volatile int leadM = 300;
     /** Мягкая громкость озвучки, % (10–100); 100 — без ослабления. */
     public static volatile int volume = 100;
+    /** Какие манёвры озвучивать: при selOnly — только отмеченные типы (и любые повороты на скорости выше fastKmh, если fastOn); иначе все. */
+    public static final int M_UTURN = 1, M_ROUND = 2, M_SHARP = 4, M_TURN = 8, M_SOFT = 16, M_AHEAD = 32, M_FINISH = 64;
+    public static volatile boolean selOnly = true, fastOn = true;
+    public static volatile int maneuverMask = M_UTURN | M_ROUND | M_SHARP | M_FINISH, fastKmh = 60;
+
+    /** Тип манёвра -> бит категории; 0 — не озвучиваем вообще. */
+    static int categoryOf(int tbt) {
+        switch (tbt) {
+            case NavParsers.TBT_BACK_RIGHT: case NavParsers.TBT_BACK_LEFT: return M_UTURN;
+            case NavParsers.TBT_RROUND_RIGHT: case NavParsers.TBT_RROUND_AHEAD: case NavParsers.TBT_RROUND_LEFT:
+            case NavParsers.TBT_ENTER_RROUND: case NavParsers.TBT_ENTER_LROUND: return M_ROUND;
+            case NavParsers.TBT_SHARP_RIGHT: case NavParsers.TBT_SHARP_LEFT: return M_SHARP;
+            case NavParsers.TBT_RIGHT: case NavParsers.TBT_LEFT: return M_TURN;
+            case NavParsers.TBT_SOFT_RIGHT: case NavParsers.TBT_SOFT_LEFT: return M_SOFT;
+            case NavParsers.TBT_AHEAD: return M_AHEAD;
+            case NavParsers.TBT_DESTINATION: return M_FINISH;
+            default: return 0;
+        }
+    }
+
+    /** Озвучивать ли манёвр. kmh <0 — скорость неизвестна. Любой поворот на скорости выше fastKmh (кроме «прямо» и финиша) тоже озвучивается. */
+    static boolean allowed(int tbt, float kmh, boolean sel, int mask, boolean fast, int fastKmh) {
+        int c = categoryOf(tbt);
+        if (c == 0) return false;
+        if (!sel) return true;
+        if ((mask & c) != 0) return true;
+        return fast && kmh > fastKmh && c != M_AHEAD && c != M_FINISH;
+    }
     /** Стиль предупреждения о превышении: WORD — «Внимание. Снизьте скорость. Лимит N км/ч»; CHIME — сигнал «дзынь» + «N километров в час»;
      *  CHIME_ONLY — только сигнал; SHORT — только «N километров в час». Сигнал есть только у голоса Leah, для других движков действует WORD. */
     public static volatile String alertStyle = "WORD";
@@ -120,6 +148,7 @@ public class TtsAnnouncer {
             if (LeahProbe.fileReadable() != usingLeah) { ready = false; shutdown(); init(appCtx); return; }
         }
         if (!ready || tts == null) return;
+        if (!allowed(tbt, BridgeService.currentKmh(), selOnly, maneuverMask, fastOn, fastKmh)) return;
         String phrase = NavParsers.tbtToPhraseRu(tbt);
         if (phrase.isEmpty() && tbt != NavParsers.TBT_DESTINATION) return;
 
@@ -306,11 +335,10 @@ public class TtsAnnouncer {
 
     static final int SILENT = 4;
 
-    /** Зона дистанции: SILENT — дальше lead (молчим); 1 — первая фраза (до lead); 0 — «у самого манёвра» (≤80 м, только если lead > 150 м). −1 — дистанции нет. */
+    /** Зона дистанции: SILENT — дальше lead (молчим); 1 — единственная фраза на манёвр (повторов нет). −1 — дистанции нет. */
     static int distBucket(int m, int lead) {
         if (m < 0) return -1;
         if (m > lead) return SILENT;
-        if (lead > 150 && m <= 80) return 0;
         return 1;
     }
 

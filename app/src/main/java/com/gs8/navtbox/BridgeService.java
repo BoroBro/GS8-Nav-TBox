@@ -226,6 +226,17 @@ public class BridgeService extends Service {
         if (TTS_LIM || TTS_OVER) return true;
         return "1".equals(RemoteCfg.boxValue(K_TTS_LIM)) || "1".equals(RemoteCfg.boxValue(K_TTS_OVER));
     }
+    // Какие манёвры озвучивать (3.48): «только выбранные» и типы
+    public static final String K_TTS_SEL = "tts_sel";
+    public static final String K_TTS_M_UTURN = "tts_m_uturn", K_TTS_M_ROUND = "tts_m_round", K_TTS_M_SHARP = "tts_m_sharp", K_TTS_M_TURN = "tts_m_turn",
+            K_TTS_M_SOFT = "tts_m_soft", K_TTS_M_AHEAD = "tts_m_ahead", K_TTS_M_FINISH = "tts_m_finish", K_TTS_M_FAST = "tts_m_fast", K_TTS_M_FASTKMH = "tts_m_fast_kmh";
+    /** Текущая скорость, км/ч (истинная CAN, иначе скорость из пакета бокса); <0 — нет данных. */
+    public static float currentKmh() {
+        long now = SystemClock.elapsedRealtime();
+        if (CanBridge.speedKmh >= 0 && now - CanBridge.speedMs < 3000) return CanBridge.speedKmh;
+        if (BNAV_SPD >= 0f && BNAV_MS != 0 && now - BNAV_MS < 4000) return BNAV_SPD * 3.6f;
+        return -1f;
+    }
     public static final String K_TTS_VOL = "tts_vol";          // громкость озвучки, % (мягкая, поверх громкости канала)
     public static final String K_TTS_ALERT = "tts_alert";      // стиль предупреждения о превышении: WORD / CHIME / CHIME_ONLY / SHORT
     public static final String K_OVL_SPD = "ovl_spd";          // какая скорость в виджете: TRUE (истинная с машины) / CLUSTER (как на приборке)
@@ -498,6 +509,18 @@ public class BridgeService extends Service {
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
         TTS_LIM = mPrefs.getBoolean(K_TTS_LIM, false); TTS_OVER = mPrefs.getBoolean(K_TTS_OVER, false);
+        TtsAnnouncer.selOnly = mPrefs.getBoolean(K_TTS_SEL, true);
+        int mm = 0;
+        if (mPrefs.getBoolean(K_TTS_M_UTURN, true)) mm |= TtsAnnouncer.M_UTURN;
+        if (mPrefs.getBoolean(K_TTS_M_ROUND, true)) mm |= TtsAnnouncer.M_ROUND;
+        if (mPrefs.getBoolean(K_TTS_M_SHARP, true)) mm |= TtsAnnouncer.M_SHARP;
+        if (mPrefs.getBoolean(K_TTS_M_TURN, false)) mm |= TtsAnnouncer.M_TURN;
+        if (mPrefs.getBoolean(K_TTS_M_SOFT, false)) mm |= TtsAnnouncer.M_SOFT;
+        if (mPrefs.getBoolean(K_TTS_M_AHEAD, false)) mm |= TtsAnnouncer.M_AHEAD;
+        if (mPrefs.getBoolean(K_TTS_M_FINISH, true)) mm |= TtsAnnouncer.M_FINISH;
+        TtsAnnouncer.maneuverMask = mm;
+        TtsAnnouncer.fastOn = mPrefs.getBoolean(K_TTS_M_FAST, true);
+        TtsAnnouncer.fastKmh = Math.max(30, Math.min(130, mPrefs.getInt(K_TTS_M_FASTKMH, 60)));
         OVL_SPD = "CLUSTER".equals(mPrefs.getString(K_OVL_SPD, "TRUE")) ? "CLUSTER" : "TRUE";
         TtsAnnouncer.volume = Math.max(10, Math.min(100, mPrefs.getInt(K_TTS_VOL, 100)));
         String al = mPrefs.getString(K_TTS_ALERT, "WORD");
