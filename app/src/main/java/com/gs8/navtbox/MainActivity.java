@@ -531,6 +531,16 @@ public class MainActivity extends Activity {
         renderRemote();
     }
 
+    /** Значение целой настройки на панели бокса с правильной единицей: %, км/ч, с или м; знак «+» только у поправок. */
+    private static String fmtRemoteInt(String key, int n) {
+        if (key.equals(BridgeService.K_NEAR_COEF)) return signed(n) + " %";
+        if (key.equals(BridgeService.K_TTS_VOL)) return n + " %";
+        if (key.equals(BridgeService.K_TTS_MARGIN) || key.equals(BridgeService.K_TTS_M_FASTKMH)) return n + " км/ч";
+        if (key.equals(BridgeService.K_TTS_CAM_REACH)) return n + " с";
+        if (key.equals(BridgeService.K_DIST_OFS)) return signed(n) + " м";
+        return n + " м";
+    }
+
     private void renderRemote() {
         if (mRmLink == null || mRemote.getVisibility() != View.VISIBLE) return;
         boolean linked = RemoteCfg.boxLinked(), has = RemoteCfg.boxHasData();
@@ -565,7 +575,7 @@ public class MainActivity extends Activity {
                 ((Ui.Segment) c).set(idx);
             } else if (mRmVal.get(d.key) != null) {
                 int n = parseIntOr(val, 0);
-                mRmVal.get(d.key).setText(signed(n) + (d.key.equals(BridgeService.K_NEAR_COEF) ? " %" : " м"));
+                mRmVal.get(d.key).setText(fmtRemoteInt(d.key, n));
             }
         }
         // зависимые настройки серые, пока родитель выключен на ГУ (нет данных о родителе: не серим)
