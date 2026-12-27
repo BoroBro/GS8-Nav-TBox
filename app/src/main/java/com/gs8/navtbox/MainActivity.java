@@ -604,6 +604,14 @@ public class MainActivity extends Activity {
         advRow(g);
     }
 
+    /** Переключатель манёвра в озвучке: значение сохраняется и применяется через loadPrefs() (apply()). */
+    private void ttsToggle(LinearLayout g, String title, String sub, final String key, boolean def, String depKey) {
+        ui.row(g, title, sub, ui.toggle(mPrefs.getBoolean(key, def), new Ui.BoolCb() { public boolean on(boolean v) {
+            if (cfgLocked()) return false;
+            mPrefs.edit().putBoolean(key, v).apply(); apply(); applyDeps(); return true; }}));
+        markDep(g, key);
+    }
+
     private void advRow(LinearLayout g) { View r = g.getChildAt(g.getChildCount() - 1); mAdvViews.add(r); markAdv(r); }
     /** Метка «Расширенная» под названием строки (строка = hbox, слева vbox: название, подпись, условия). */
     private void markAdv(View row) {
@@ -803,13 +811,37 @@ public class MainActivity extends Activity {
             final int[] leadv = {100, 150, 200, 300, 500, 700, 1000};
             int li = 3; int curL = mPrefs.getInt(BridgeService.K_TTS_LEAD, 300);
             for (int i = 0; i < leadv.length; i++) if (leadv[i] == curL) li = i;
-            ui.row(g, "За сколько до манёвра говорить", "Первая фраза «Через N метров…»; при запасе больше 150 м ещё раз на 80 м",
+            ui.row(g, "За сколько до манёвра говорить", "Одна фраза «Через N метров…» на манёвр, без повторов",
                 ui.segment(new String[]{"100 м", "150 м", "200 м", "300 м", "500 м", "700 м", "1 км"}, li, new Ui.IntCb() { public void on(int v) {
                     if (cfgLocked()) return;
                     mPrefs.edit().putInt(BridgeService.K_TTS_LEAD, leadv[v]).apply();
                     TtsAnnouncer.leadM = leadv[v];
                 }}));
             markDep(g, BridgeService.K_TTS_LEAD);
+            ui.row(g, "Говорить только о выбранных манёврах", "Выключено — озвучиваются все манёвры",
+                ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_SEL, true), new Ui.BoolCb() { public boolean on(boolean v) {
+                    if (cfgLocked()) return false;
+                    mPrefs.edit().putBoolean(BridgeService.K_TTS_SEL, v).apply(); apply(); applyDeps(); return true; }}));
+            markDep(g, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Развороты", null, BridgeService.K_TTS_M_UTURN, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Кольца", null, BridgeService.K_TTS_M_ROUND, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Резкие повороты", null, BridgeService.K_TTS_M_SHARP, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Повороты налево и направо", null, BridgeService.K_TTS_M_TURN, false, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Плавные повороты и перестроения", null, BridgeService.K_TTS_M_SOFT, false, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "«Прямо», съезды и развилки", "Yango часто так обозначает съезды", BridgeService.K_TTS_M_AHEAD, false, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "«Вы прибыли»", null, BridgeService.K_TTS_M_FINISH, true, BridgeService.K_TTS_SEL);
+            ttsToggle(g, "Любые повороты на скорости выше порога", "Чтобы успеть среагировать на ходу", BridgeService.K_TTS_M_FAST, true, BridgeService.K_TTS_SEL);
+            final Ui.Stepper fs = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_M_FASTKMH, 60) + " км/ч", null, null);
+            ui.row(g, "Порог скорости", "км/ч", stepperView(fs.view, new Runnable() { public void run() {
+                if (cfgLocked()) return;
+                int c = Math.max(30, mPrefs.getInt(BridgeService.K_TTS_M_FASTKMH, 60) - 10);
+                mPrefs.edit().putInt(BridgeService.K_TTS_M_FASTKMH, c).apply(); apply(); fs.value.setText(c + " км/ч");
+            }}, new Runnable() { public void run() {
+                if (cfgLocked()) return;
+                int c = Math.min(130, mPrefs.getInt(BridgeService.K_TTS_M_FASTKMH, 60) + 10);
+                mPrefs.edit().putInt(BridgeService.K_TTS_M_FASTKMH, c).apply(); apply(); fs.value.setText(c + " км/ч");
+            }}));
+            markDep(g, BridgeService.K_TTS_M_FASTKMH);
             final String[] chv = {"MEDIA", "GIS", "GIS11"};
             int ci = 1; String curC = mPrefs.getString(BridgeService.K_TTS_CH, "GIS");
             for (int i = 0; i < chv.length; i++) if (chv[i].equals(curC)) ci = i;
@@ -819,6 +851,16 @@ public class MainActivity extends Activity {
                     mPrefs.edit().putString(BridgeService.K_TTS_CH, chv[v]).apply();
                     TtsAnnouncer.channel = chv[v];
                 }}));
+            final Ui.Stepper vs = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_VOL, 100) + " %", null, null);
+            ui.row(g, "Громкость озвучки", "%; мягкая регулировка поверх громкости канала, если даже минимум на ГУ слишком громко", stepperView(vs.view, new Runnable() { public void run() {
+                if (cfgLocked()) return;
+                int c = Math.max(10, mPrefs.getInt(BridgeService.K_TTS_VOL, 100) - 10);
+                mPrefs.edit().putInt(BridgeService.K_TTS_VOL, c).apply(); TtsAnnouncer.volume = c; vs.value.setText(c + " %");
+            }}, new Runnable() { public void run() {
+                if (cfgLocked()) return;
+                int c = Math.min(100, mPrefs.getInt(BridgeService.K_TTS_VOL, 100) + 10);
+                mPrefs.edit().putInt(BridgeService.K_TTS_VOL, c).apply(); TtsAnnouncer.volume = c; vs.value.setText(c + " %");
+            }}));
             ui.row(g, "Озвучить пример", "Проверка голоса и канала: скажет фразу сразу, тумблер не нужен", null,
                 ui.button("Озвучить", false, new Runnable() { public void run() { toast(TtsAnnouncer.speakTest()); }}));
             final int[] hold = {0, 3, 5, 7, 10, 15};
@@ -847,6 +889,15 @@ public class MainActivity extends Activity {
             ui.row(g, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»",
                 ui.toggle(mPrefs.getBoolean(BridgeService.K_TTS_OVER, false), new Ui.BoolCb() { public boolean on(boolean v) {
                     mPrefs.edit().putBoolean(BridgeService.K_TTS_OVER, v).apply(); BridgeService.TTS_OVER = v; apply(); applyDeps(); return true; }}));
+            final String[] alv = {"WORD", "CHIME", "CHIME_ONLY", "SHORT"};
+            int ali = 0; String curA = mPrefs.getString(BridgeService.K_TTS_ALERT, "WORD");
+            for (int i = 0; i < alv.length; i++) if (alv[i].equals(curA)) ali = i;
+            ui.row(g, "Как предупреждать о превышении", "Сигнал есть только у голоса Leah; у других движков говорится фраза",
+                ui.segment(new String[]{"Слова", "Сигнал + N", "Сигнал", "Только N"}, ali, new Ui.IntCb() { public void on(int v) {
+                    if (cfgLocked()) return;
+                    mPrefs.edit().putString(BridgeService.K_TTS_ALERT, alv[v]).apply(); TtsAnnouncer.alertStyle = alv[v];
+                }}));
+            markDep(g, BridgeService.K_TTS_ALERT);
             final Ui.Stepper ms = ui.stepper(mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) + " км/ч", null, null);
             ui.row(g, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", stepperView(ms.view, new Runnable() { public void run() {
                 int c = Math.max(0, mPrefs.getInt(BridgeService.K_TTS_MARGIN, 0) - 1);
@@ -989,6 +1040,11 @@ public class MainActivity extends Activity {
             ui.toggle(mPrefs.getBoolean(BridgeService.K_OVL_COORD, false), new Ui.BoolCb() { public boolean on(boolean v) {
                 mPrefs.edit().putBoolean(BridgeService.K_OVL_COORD, v).apply(); return true; }}));
         markDep(g, BridgeService.K_OVL_COORD);
+        ui.row(g, "Какую скорость показывать", "Истинная — с CAN машины без увеличения (по умолчанию); «Как приборка» — по формуле приборки. Без CAN показывается скорость GPS",
+            ui.segment(new String[]{"Истинная", "Как приборка"}, "CLUSTER".equals(mPrefs.getString(BridgeService.K_OVL_SPD, "TRUE")) ? 1 : 0, new Ui.IntCb() { public void on(int v) {
+                mPrefs.edit().putString(BridgeService.K_OVL_SPD, v == 1 ? "CLUSTER" : "TRUE").apply(); BridgeService.OVL_SPD = v == 1 ? "CLUSTER" : "TRUE";
+            }}));
+        markDep(g, BridgeService.K_OVL_SPD);
         ui.row(g, "Разрешение «поверх других приложений»", null,
             ui.button("Открыть", false, new Runnable() { public void run() { askOverlayPerm(); }}));
         right.addView(g); gap(right);

@@ -35,6 +35,39 @@ public class TtsAnnouncer {
     private String initChannel = "GIS";
     /** За сколько метров до манёвра говорить первую фразу (настройка tts_lead_m). Вторая, «у самого манёвра», — на 80 м, если запас больше 150 м. */
     public static volatile int leadM = 300;
+    /** Мягкая громкость озвучки, % (10–100); 100 — без ослабления. */
+    public static volatile int volume = 100;
+    /** Какие манёвры озвучивать: при selOnly — только отмеченные типы (и любые повороты на скорости выше fastKmh, если fastOn); иначе все. */
+    public static final int M_UTURN = 1, M_ROUND = 2, M_SHARP = 4, M_TURN = 8, M_SOFT = 16, M_AHEAD = 32, M_FINISH = 64;
+    public static volatile boolean selOnly = true, fastOn = true;
+    public static volatile int maneuverMask = M_UTURN | M_ROUND | M_SHARP | M_FINISH, fastKmh = 60;
+
+    /** Тип манёвра -> бит категории; 0 — не озвучиваем вообще. */
+    static int categoryOf(int tbt) {
+        switch (tbt) {
+            case NavParsers.TBT_BACK_RIGHT: case NavParsers.TBT_BACK_LEFT: return M_UTURN;
+            case NavParsers.TBT_RROUND_RIGHT: case NavParsers.TBT_RROUND_AHEAD: case NavParsers.TBT_RROUND_LEFT:
+            case NavParsers.TBT_ENTER_RROUND: case NavParsers.TBT_ENTER_LROUND: return M_ROUND;
+            case NavParsers.TBT_SHARP_RIGHT: case NavParsers.TBT_SHARP_LEFT: return M_SHARP;
+            case NavParsers.TBT_RIGHT: case NavParsers.TBT_LEFT: return M_TURN;
+            case NavParsers.TBT_SOFT_RIGHT: case NavParsers.TBT_SOFT_LEFT: return M_SOFT;
+            case NavParsers.TBT_AHEAD: return M_AHEAD;
+            case NavParsers.TBT_DESTINATION: return M_FINISH;
+            default: return 0;
+        }
+    }
+
+    /** Озвучивать ли манёвр. kmh <0 — скорость неизвестна. Любой поворот на скорости выше fastKmh (кроме «прямо» и финиша) тоже озвучивается. */
+    static boolean allowed(int tbt, float kmh, boolean sel, int mask, boolean fast, int fastKmh) {
+        int c = categoryOf(tbt);
+        if (c == 0) return false;
+        if (!sel) return true;
+        if ((mask & c) != 0) return true;
+        return fast && kmh > fastKmh && c != M_AHEAD && c != M_FINISH;
+    }
+    /** Стиль предупреждения о превышении: WORD — «Внимание. Снизьте скорость. Лимит N км/ч»; CHIME — сигнал «дзынь» + «N километров в час»;
+     *  CHIME_ONLY — только сигнал; SHORT — только «N километров в час». Сигнал есть только у голоса Leah, для других движков действует WORD. */
+    public static volatile String alertStyle = "WORD";
     /** Движок, на котором поднят TTS: встроенный Leah (если файл Karta читается) или системный по умолчанию. */
     public static volatile String engineName = "—";
     private boolean usingLeah = false;
@@ -115,6 +148,7 @@ public class TtsAnnouncer {
             if (LeahProbe.fileReadable() != usingLeah) { ready = false; shutdown(); init(appCtx); return; }
         }
         if (!ready || tts == null) return;
+        if (!allowed(tbt, BridgeService.currentKmh(), selOnly, maneuverMask, fastOn, fastKmh)) return;
         String phrase = NavParsers.tbtToPhraseRu(tbt);
         if (phrase.isEmpty() && tbt != NavParsers.TBT_DESTINATION) return;
 
@@ -143,14 +177,9 @@ public class TtsAnnouncer {
             say = phrase;
         }
         try {
-            Bundle params = null;
+            Bundle params = buildParams();
             AudioAttributes aa = attrs();
-            if ("GIS11".equals(channel)) {
-                params = new Bundle();
-                params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11);   // STREAM_GIS
-            } else {
-                tts.setAudioAttributes(aa);
-            }
+            if (!"GIS11".equals(channel)) tts.setAudioAttributes(aa);
             requestFocus(aa);   // фокус берём только на время фразы
             started = false; lastSpeakAt = now; lastResult = "отправлено движку: " + say;
             int r = tts.speak(say, TextToSpeech.QUEUE_FLUSH, params, "nav-" + now);
@@ -172,10 +201,9 @@ public class TtsAnnouncer {
         final TtsAnnouncer t = instance;
         if (t == null || !t.ready || t.tts == null) return "Движок озвучки не готов: " + status;
         try {
-            Bundle params = null;
+            Bundle params = buildParams();
             AudioAttributes aa = attrs();
-            if ("GIS11".equals(channel)) { params = new Bundle(); params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11); }
-            else t.tts.setAudioAttributes(aa);
+            if (!"GIS11".equals(channel)) t.tts.setAudioAttributes(aa);
             t.requestFocus(aa);
             t.started = false; t.lastSpeakAt = System.currentTimeMillis(); lastResult = "тест: отправлено движку";
             int r = t.tts.speak("Через двести метров поверните направо", TextToSpeech.QUEUE_FLUSH, params, "test-" + t.lastSpeakAt);
@@ -186,6 +214,14 @@ public class TtsAnnouncer {
             } }, 3200);
             return "Озвучка запущена (канал " + channel + ")";
         } catch (Throwable e) { Dbg.log(TAG, "TEST exc " + e); return "Ошибка: " + e; }
+    }
+
+    /** Параметры озвучки: поток 11 (запасной канал) и мягкая громкость (KEY_PARAM_VOLUME, 0..1) поверх громкости канала. */
+    private static Bundle buildParams() {
+        Bundle b = new Bundle();
+        if ("GIS11".equals(channel)) b.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11);   // STREAM_GIS
+        if (volume < 100) b.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume / 100f);
+        return b.isEmpty() ? null : b;
     }
 
     private static AudioAttributes attrs() {
@@ -257,7 +293,7 @@ public class TtsAnnouncer {
         boolean inZone = !camOnly || (camDist >= 0 && camDist <= camWindow(lim, kmh, camHiWindow));
         if (overOn && inZone && kmh >= 0 && kmh > lim + margin && now - lastOverMs >= gapS * 1000L && speakable(lim)) {
             lastOverMs = now; limSpoken = lim; lastSpokeMs = now;
-            say("Внимание. Снизьте скорость. Лимит " + lim + " км/ч", "over-", false);
+            say(overText(lim), "over-", false);
         } else if (limOn && newLim && speakable(lim)) {
             limSpoken = lim; lastSpokeMs = now;
             say("Лимит " + lim + " км/ч", "lim-", false);
@@ -266,15 +302,23 @@ public class TtsAnnouncer {
         }
     }
 
+    /** Текст предупреждения о превышении по выбранному стилю. Токен «@имя» — фраза Leah напрямую (сигнал). */
+    String overText(int lim) {
+        String st = usingLeah ? alertStyle : "WORD";
+        if ("CHIME".equals(st)) return "@approaching_controlled_speed_zone " + lim + " км/ч";
+        if ("CHIME_ONLY".equals(st)) return "@approaching_controlled_speed_zone";
+        if ("SHORT".equals(st)) return lim + " км/ч";
+        return "Внимание. Снизьте скорость. Лимит " + lim + " км/ч";
+    }
+
     /** Leah произносит только скорости 30–130 с шагом 10; другие движки — любые. */
     private boolean speakable(int lim) { return !usingLeah || (lim >= 30 && lim <= 130 && lim % 10 == 0); }
 
     private void say(String text, String idPrefix, boolean flush) {
         try {
-            Bundle params = null;
+            Bundle params = buildParams();
             AudioAttributes aa = attrs();
-            if ("GIS11".equals(channel)) { params = new Bundle(); params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11); }
-            else tts.setAudioAttributes(aa);
+            if (!"GIS11".equals(channel)) tts.setAudioAttributes(aa);
             requestFocus(aa);
             started = false; lastSpeakAt = System.currentTimeMillis(); lastResult = "отправлено движку: " + text;
             int r = tts.speak(text, flush ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, idPrefix + lastSpeakAt);
@@ -291,11 +335,10 @@ public class TtsAnnouncer {
 
     static final int SILENT = 4;
 
-    /** Зона дистанции: SILENT — дальше lead (молчим); 1 — первая фраза (до lead); 0 — «у самого манёвра» (≤80 м, только если lead > 150 м). −1 — дистанции нет. */
+    /** Зона дистанции: SILENT — дальше lead (молчим); 1 — единственная фраза на манёвр (повторов нет). −1 — дистанции нет. */
     static int distBucket(int m, int lead) {
         if (m < 0) return -1;
         if (m > lead) return SILENT;
-        if (lead > 150 && m <= 80) return 0;
         return 1;
     }
 
