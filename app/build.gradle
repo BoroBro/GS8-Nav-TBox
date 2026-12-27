@@ -8,8 +8,8 @@ android {
         applicationId "com.gs8.navtbox"
         minSdk 28
         targetSdk 34
-        versionCode 94
-        versionName "3.49"
+        versionCode 95
+        versionName "3.50"
     }
 
     signingConfigs {
