@@ -46,8 +46,11 @@ public class LeahTtsService extends TextToSpeechService {
             callback.error();
             return;
         }
+        float vol = 1f;
+        try { if (request.getParams() != null) vol = request.getParams().getFloat(AudioGain.KEY_GAIN, 1f); } catch (Throwable ignore) {}
+        final float gain = AudioGain.linear(vol);
         List<String> names = store.composer().compose(request.getCharSequenceText().toString());
-        Log.i(TAG, "text=\"" + request.getCharSequenceText() + "\" -> " + names);
+        Log.i(TAG, "text=\"" + request.getCharSequenceText() + "\" -> " + names + " gain=" + gain);
         try {
             int rate = 0;
             boolean started = false;
@@ -65,7 +68,7 @@ public class LeahTtsService extends TextToSpeechService {
                         started = true;
                         write(callback, new byte[rate * 2 * LEAD_MS / 1000]);
                     }
-                    data = p.data;
+                    data = AudioGain.apply(p.data, gain);
                 }
                 write(callback, data);
                 if (i + 1 < names.size() && started && !PhraseComposer.PAUSE.equals(n))

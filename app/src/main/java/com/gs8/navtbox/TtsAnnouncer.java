@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 
+import com.gs8.navtbox.leahtts.AudioGain;
 import com.gs8.navtbox.leahtts.LeahProbe;
 
 import java.util.List;
@@ -71,6 +72,7 @@ public class TtsAnnouncer {
     /** Движок, на котором поднят TTS: встроенный Leah (если файл Karta читается) или системный по умолчанию. */
     public static volatile String engineName = "—";
     private boolean usingLeah = false;
+    private static volatile boolean usingLeahNow = false;
     private long lastLeahCheck = 0;
     private Context appCtx;
 
@@ -97,6 +99,7 @@ public class TtsAnnouncer {
         try { am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignore) {}
         try {
             usingLeah = LeahProbe.fileReadable();
+            usingLeahNow = usingLeah;
             lastLeahCheck = System.currentTimeMillis();
             TextToSpeech.OnInitListener il = new TextToSpeech.OnInitListener() {
                 @Override public void onInit(int st) {
@@ -220,7 +223,12 @@ public class TtsAnnouncer {
     private static Bundle buildParams() {
         Bundle b = new Bundle();
         if ("GIS11".equals(channel)) b.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, 11);   // STREAM_GIS
-        if (volume < 100) b.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume / 100f);
+        if (volume < 100) {
+            // Leah ослабляет звук сама (программно, по децибелам): штатная громкость трека на аудиотракте ГУ не действовала.
+            // Для остальных движков остаётся штатный параметр, чтобы не ослаблять дважды.
+            if (usingLeahNow) b.putFloat(AudioGain.KEY_GAIN, volume / 100f);
+            else b.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume / 100f);
+        }
         return b.isEmpty() ? null : b;
     }
 
