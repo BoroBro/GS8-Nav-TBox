@@ -37,6 +37,11 @@ public class PhraseComposerTest {
         assertEquals(Arrays.asList("enter_roundabout", "take_2_exit"), c.compose("На кольце второй съезд"));
     }
 
+    @Test public void chimeThenSpeed() {
+        PhraseComposer p = new PhraseComposer(new HashSet<>(Arrays.asList("approaching_controlled_speed_zone", "60_kph", "70_kph")));
+        assertEquals(Arrays.asList("approaching_controlled_speed_zone", "60_kph"), p.compose("@approaching_controlled_speed_zone 60 км/ч"));
+    }
+
     @Test public void rawTokens() {
         List<String> r = c.compose("@turn_left @pause @300");
         assertEquals(Arrays.asList("turn_left", PhraseComposer.PAUSE, "300"), r);

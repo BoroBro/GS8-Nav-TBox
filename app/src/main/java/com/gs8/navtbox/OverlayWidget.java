@@ -38,7 +38,7 @@ public class OverlayWidget {
     private WindowManager mWm;
     private WindowManager.LayoutParams mLp;
     private LinearLayout mRoot;
-    private TextView mMode, mCoord, mAcc, mSats;
+    private TextView mMode, mCoord, mAcc, mSats, mLim;
     private GradientDrawable mBg;
     private String mSig = "";
     private boolean mShown = false;
@@ -123,6 +123,7 @@ public class OverlayWidget {
         mMode  = row(16f, boldMono());   // «● МАШИНА 62 км/ч»: режим и скорость в одной строке
         mCoord = row(12f, null);
         mAcc   = row(12f, null);         // «±3.2 м · ГУ 12/20»: точность и спутники в одной строке
+        mLim   = row(12f, null);         // «лимит 60 (порог 70) · камера 340 м»: что поймали с Yango (для озвучки лимита)
         mSats  = row(13f, null);         // оставлен для совместимости, не показывается
         mSats.setTextColor(Color.argb(210, 255, 255, 255));
         mSig = "";
@@ -140,7 +141,7 @@ public class OverlayWidget {
         float k = size == 3 ? 1.5f : size == 2 ? 1.2f : 1f;
         mBg.setColor(Color.argb(Math.round(255 * alpha / 100f), 8, 12, 18));
         mMode.setTextSize(13f * k);
-        mCoord.setTextSize(11f * k); mAcc.setTextSize(11f * k); mSats.setTextSize(11f * k);
+        mLim.setTextSize(11f * k); mCoord.setTextSize(11f * k); mAcc.setTextSize(11f * k); mSats.setTextSize(11f * k);
         boolean min = size == 0;
         mSats.setVisibility(View.GONE);
         mCoord.setVisibility(min || !coord ? View.GONE : View.VISIBLE);
@@ -223,7 +224,11 @@ public class OverlayWidget {
 
         if (lat == 0 && lon == 0) mCoord.setText("координат нет");
         else mCoord.setText(String.format(Locale.US, "%.5f, %.5f", lat, lon));
-        String spdTxt = spd >= 0 ? (String.format(Locale.US, "%.0f", spd * 3.6f) + "") : "—";
+        float wk = BridgeService.widgetSpeedKmh(HudOut.hasMeter(mCtx), spd);
+        String spdTxt = wk >= 0 ? (String.format(Locale.US, "%.0f", wk) + "") : "—";
+        String ld = BridgeService.limDiag(HudOut.hasMeter(mCtx));
+        mLim.setText(ld);
+        mLim.setVisibility(ld.isEmpty() || mPrefs.getInt(BridgeService.K_OVL_SIZE, 1) == 0 ? View.GONE : View.VISIBLE);
         mMode.setText(mMode.getText() + " " + spdTxt);   // скорость одна, рядом с режимом
         String accTxt = acc > 0 ? ("±" + String.format(Locale.US, "%.0f", acc) + "м") : "±—";
 

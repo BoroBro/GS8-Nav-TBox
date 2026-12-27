@@ -185,11 +185,53 @@ public class BridgeService extends Service {
     public static volatile long BNAV_CAM_MS = 0;
     public static volatile int BNAV_LIM = 0;           // лимит скорости с экрана Yango (бокс прислал в NV1), км/ч; 0 — нет
     public static volatile long BNAV_LIM_MS = 0;
+    /** Скорость для виджета, км/ч: по настройке «истинная / как на приборке»; без данных CAN — прежняя (fallbackMs, м/с); <0 — нет данных. */
+    public static float widgetSpeedKmh(boolean guSide, float fallbackMs) {
+        long now = SystemClock.elapsedRealtime();
+        float t = -1f;
+        if (guSide && CanBridge.speedKmh >= 0 && now - CanBridge.speedMs < 3000) t = CanBridge.speedKmh;
+        else if (!guSide && CAR_TRUE_KMH >= 0 && CAR_TRUE_MS != 0 && now - CAR_TRUE_MS < 3000) t = CAR_TRUE_KMH;
+        if (t < 0) return fallbackMs >= 0 ? fallbackMs * 3.6f : -1f;
+        return "CLUSTER".equals(OVL_SPD) ? (float) Math.floor(CanBridge.clusterKmh(t)) : t;
+    }
+
+    /** Дистанция до камеры по карточке уведомления Yango на этом устройстве (бокс), м; -1 — нет. */
+    public static int camDistLocal() {
+        NavParsers.NavManeuver nt = NavNotificationListener.last;
+        if (nt != null && NavNotificationListener.lastMs != 0 && System.currentTimeMillis() - NavNotificationListener.lastMs < 4000
+                && nt.maneuverText != null && nt.maneuverText.toLowerCase(Locale.ROOT).contains("камер")) return nt.distMeters;
+        return -1;
+    }
+
+    /** Строка для виджета: что поймали с Yango (лимит, камера) и какой порог превышения. Пусто, если озвучка лимита не нужна. */
+    public static String limDiag(boolean guSide) {
+        if (!limitWanted()) return "";
+        long now = SystemClock.elapsedRealtime();
+        int lim, cam; long ageS = -1;
+        if (guSide) {
+            boolean fl = BNAV_LIM_MS != 0 && now - BNAV_LIM_MS < 8000;
+            lim = fl ? BNAV_LIM : 0; if (BNAV_LIM_MS != 0) ageS = (now - BNAV_LIM_MS) / 1000;
+            cam = (BNAV_CAM_MS != 0 && now - BNAV_CAM_MS < 4000) ? BNAV_CAM : -1;
+        } else {
+            lim = ScreenNavReader.limitKmh(); cam = camDistLocal();
+            if (ScreenNavReader.lastLimitMs != 0) ageS = (System.currentTimeMillis() - ScreenNavReader.lastLimitMs) / 1000;
+        }
+        String l = lim > 0 ? "лимит " + lim + (TTS_OVER ? " (порог " + (lim + TTS_MARGIN) + ")" : "") : "лимита нет" + (ageS >= 0 ? " (" + ageS + " с)" : "");
+        String c = cam >= 0 ? "камера " + cam + " м" : "камеры нет";
+        return l + " · " + c;
+    }
+
     /** Нужно ли читать знак лимита с экрана Yango: локально включена озвучка лимита/превышения, либо с бокса так настроен ГУ. */
     public static boolean limitWanted() {
         if (TTS_LIM || TTS_OVER) return true;
         return "1".equals(RemoteCfg.boxValue(K_TTS_LIM)) || "1".equals(RemoteCfg.boxValue(K_TTS_OVER));
     }
+    public static final String K_TTS_VOL = "tts_vol";          // громкость озвучки, % (мягкая, поверх громкости канала)
+    public static final String K_TTS_ALERT = "tts_alert";      // стиль предупреждения о превышении: WORD / CHIME / CHIME_ONLY / SHORT
+    public static final String K_OVL_SPD = "ovl_spd";          // какая скорость в виджете: TRUE (истинная с машины) / CLUSTER (как на приборке)
+    public static volatile String OVL_SPD = "TRUE";
+    public static volatile float CAR_TRUE_KMH = -1f;   // истинная скорость с CAN из пакета ГУ (поле 12), -1 нет
+    public static volatile long  CAR_TRUE_MS = 0;
     public static final String K_TTS_CH  = "tts_channel";      // канал озвучки: MEDIA / NAV / ACC
     public static final String K_NEAR_ZERO_S = "near_zero_hold_s"; // сколько держать «0 м» после манёвра, сек
     public static final String K_FINISH_HOLD_S = "finish_hold_s"; // удержание финиша на HUD, сек
@@ -456,6 +498,10 @@ public class BridgeService extends Service {
         String ch = mPrefs.getString(K_TTS_CH, "GIS");
         TtsAnnouncer.channel = ("MEDIA".equals(ch) || "GIS11".equals(ch)) ? ch : "GIS";   // старые NAV/ACC из v3.5 -> GIS
         TTS_LIM = mPrefs.getBoolean(K_TTS_LIM, false); TTS_OVER = mPrefs.getBoolean(K_TTS_OVER, false);
+        OVL_SPD = "CLUSTER".equals(mPrefs.getString(K_OVL_SPD, "TRUE")) ? "CLUSTER" : "TRUE";
+        TtsAnnouncer.volume = Math.max(10, Math.min(100, mPrefs.getInt(K_TTS_VOL, 100)));
+        String al = mPrefs.getString(K_TTS_ALERT, "WORD");
+        TtsAnnouncer.alertStyle = ("CHIME".equals(al) || "CHIME_ONLY".equals(al) || "SHORT".equals(al)) ? al : "WORD";
         TTS_CAM = mPrefs.getBoolean(K_TTS_CAM, false);
         TTS_CAM_WIN = mPrefs.getInt(K_TTS_CAM_WIN, 500);
         TtsAnnouncer.camW30 = Math.max(50, Math.min(500, mPrefs.getInt(K_TTS_CAM_W30, 120)));
@@ -677,8 +723,9 @@ public class BridgeService extends Service {
         final long   t   = loc.getTime();
         final int    su  = OWN_USED, sv = OWN_VIEW;
         int seq = mSeqOut++;
-        String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d,%d",
-                lat, lon, acc, alt, brg, spd, t, su, sv, seq, canSpdOk ? 1 : 0);
+        final boolean canFresh = CanBridge.speedKmh >= 0 && (SystemClock.elapsedRealtime() - CanBridge.speedMs) < 3000;
+        String msg = String.format(Locale.US, "GB2,%.7f,%.7f,%.2f,%.1f,%.2f,%.3f,%d,%d,%d,%d,%d,%.1f",
+                lat, lon, acc, alt, brg, spd, t, su, sv, seq, canSpdOk ? 1 : 0, canFresh ? CanBridge.speedKmh : -1f);
         if (sendRaw(msg)) SRC_SENT++;
     }
 
@@ -866,6 +913,7 @@ public class BridgeService extends Service {
             RAW_SPD = rawSpd;
             // поле 11: 1 = скорость в пакете от CAN машины (достоверна, в т.ч. ноль на светофоре)
             final boolean spdFromCan = f.length > 11 && "1".equals(f[11].trim());
+            if (f.length > 12) { try { float tk = Float.parseFloat(f[12].trim()); CAR_TRUE_KMH = tk; CAR_TRUE_MS = tk >= 0 ? SystemClock.elapsedRealtime() : 0; } catch (Exception ignore) {} }
             if (spdFromCan) { mCanSpdMs = rawSpd; mCanSpdRtMs = SystemClock.elapsedRealtime(); }
             CAR_SATS = (f.length > 8) ? Integer.parseInt(f[8]) : -1;
             CAR_VIEW = (f.length > 9) ? Integer.parseInt(f[9].trim()) : -1;
@@ -1791,10 +1839,7 @@ public class BridgeService extends Service {
             logManeuverIfChanged(m);
             int dest = NavParsers.parseDistance(m.remaining);
             int lim = ScreenNavReader.limitKmh();
-            int cam = -1;   // карточка «Камера контроля скорости» в уведомлении Yango: дистанция до камеры
-            NavParsers.NavManeuver nt = NavNotificationListener.last;
-            if (nt != null && NavNotificationListener.lastMs != 0 && System.currentTimeMillis() - NavNotificationListener.lastMs < 4000
-                    && nt.maneuverText != null && nt.maneuverText.toLowerCase(Locale.ROOT).contains("камер")) cam = nt.distMeters;
+            int cam = camDistLocal();   // карточка «Камера контроля скорости» в уведомлении Yango: дистанция до камеры
             String msg = String.format(Locale.US, "NV1,%d,%d,%d,%d,%.1f,%d,%d",
                     m.tbt, m.distMeters, dest, m.navigating ? 1 : 0, CAR_SPD > 0 ? CAR_SPD : 0f, lim, cam);
             byte[] data = msg.getBytes("UTF-8");

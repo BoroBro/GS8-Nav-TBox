@@ -38,6 +38,7 @@ public final class CfgSchema {
             new int[]{100, 150, 200, 300, 500, 700, 1000}, null, new String[]{"100 м", "150 м", "200 м", "300 м", "500 м", "700 м", "1 км"}, "300", false),
         new Def(BridgeService.K_TTS_CH, G_HUD, "Канал озвучки", "Навигация ГУ (GIS) — отдельная громкость навигации", E, 0, 0, 0, null,
             new String[]{"MEDIA", "GIS", "GIS11"}, new String[]{"Медиа", "Навигация ГУ", "Навигация (поток 11)"}, "GIS", false),
+        new Def(BridgeService.K_TTS_VOL, G_HUD, "Громкость озвучки", "%; мягкая регулировка поверх громкости канала, если даже минимум на ГУ слишком громко", I, 10, 100, 10, null, null, null, "100", false),
         new Def(BridgeService.K_FINISH_HOLD_S, G_HUD, "Сколько держать «Вы прибыли»", null, I, 0, 0, 0,
             new int[]{0, 3, 5, 7, 10, 15}, null, new String[]{"Нет", "3 с", "5 с", "7 с", "10 с", "15 с"}, "7", false),
         new Def(BridgeService.K_SPEED_SOURCE, G_HUD, "Откуда брать скорость", "GPS или шина CAN машины", E, 0, 0, 0, null,
@@ -45,6 +46,8 @@ public final class CfgSchema {
         new Def(BridgeService.K_X_ICMSPD, G_HUD, "Скорость в навигаторе как на приборке", "Yango и «Стрелка» показывают скорость как стрелка приборки", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_TTS_LIM, G_LIM, "Озвучивать лимит скорости", "Говорит «Лимит 60 км/ч» при смене знака на карте Yango", B, 0, 0, 0, null, null, null, "0", false),
         new Def(BridgeService.K_TTS_OVER, G_LIM, "Озвучивать превышение скорости", "«Внимание. Снизьте скорость. Лимит 60 км/ч»", B, 0, 0, 0, null, null, null, "0", false),
+        new Def(BridgeService.K_TTS_ALERT, G_LIM, "Как предупреждать о превышении", "Сигнал есть только у голоса Leah; у других движков говорится фраза", E, 0, 0, 0, null,
+            new String[]{"WORD", "CHIME", "CHIME_ONLY", "SHORT"}, new String[]{"Слова: «Внимание, снизьте скорость, лимит N»", "Сигнал и «N км/ч»", "Только сигнал", "Только «N км/ч»"}, "WORD", false),
         new Def(BridgeService.K_TTS_MARGIN, G_LIM, "Допуск превышения", "км/ч; говорить, когда скорость больше лимита плюс допуск", I, 0, 30, 1, null, null, null, "0", false),
         new Def(BridgeService.K_TTS_OVER_GAP, G_LIM, "Повторять не чаще, чем раз в", null, I, 0, 0, 0,
             new int[]{5, 10, 20, 30, 60}, null, new String[]{"5 с", "10 с", "20 с", "30 с", "60 с"}, "20", false),
@@ -75,6 +78,7 @@ public final class CfgSchema {
      */
     public static final String[][] DEPS = {
         {BridgeService.K_TTS_LEAD, BridgeService.K_TTS},
+        {BridgeService.K_TTS_ALERT, BridgeService.K_TTS_OVER},
         {BridgeService.K_TTS_CAM, BridgeService.K_TTS_OVER},
         {BridgeService.K_TTS_CAM_WIN, BridgeService.K_TTS_CAM},
         {BridgeService.K_TTS_CAM_W30, BridgeService.K_TTS_CAM},
@@ -95,6 +99,7 @@ public final class CfgSchema {
         {BridgeService.K_OVL_ALPHA, BridgeService.K_OVERLAY},
         {BridgeService.K_OVL_SATS, BridgeService.K_OVERLAY},
         {BridgeService.K_OVL_COORD, BridgeService.K_OVERLAY},
+        {BridgeService.K_OVL_SPD, BridgeService.K_OVERLAY},
     };
 
     /** Настройки схемы (ALL), которые прячутся, пока выключено «Показывать расширенные настройки». Зависимая от расширенной тоже расширенная. */
@@ -166,6 +171,7 @@ public final class CfgSchema {
         {BridgeService.K_OVL_Y, "BOTH", "положение виджета (служебное)"},
         {BridgeService.K_OVL_SIZE, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
         {BridgeService.K_OVL_ALPHA, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
+        {BridgeService.K_OVL_SPD, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
         {BridgeService.K_OVL_COORD, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
         {BridgeService.K_OVL_SATS, "BOTH", "виджет, косметика (кандидат на перенос в ALL)"},
         {BridgeService.K_THEME, "BOTH", "тема интерфейса, у каждого устройства своя"},
